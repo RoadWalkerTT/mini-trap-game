@@ -26,28 +26,6 @@ export class ToyAudio {
     return this.ctx;
   }
 
-  /** Mechanical plastic ratchet click as spinner crosses wedges */
-  playSpinnerTick(speedRatio = 0.5) {
-    const ctx = this._ensureContext();
-    if (!ctx) return;
-    const now = ctx.currentTime;
-
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'triangle';
-    const baseFreq = 620 + speedRatio * 360;
-    osc.frequency.setValueAtTime(baseFreq, now);
-    osc.frequency.exponentialRampToValueAtTime(190, now + 0.028);
-
-    gain.gain.setValueAtTime(0.09, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.032);
-
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.035);
-  }
-
   /** Crisp hollow plastic toy hammer bonk */
   playHammerHit() {
     const ctx = this._ensureContext();
@@ -126,28 +104,6 @@ export class ToyAudio {
     gain.connect(ctx.destination);
     osc.start(now);
     osc.stop(now + 0.15);
-  }
-
-  /** Sparkly happy chime for lucky skip or spinner result */
-  playHappyChime() {
-    const ctx = this._ensureContext();
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    const notes = [523.25, 659.25, 783.99, 1046.5];
-
-    notes.forEach((freq, idx) => {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sine';
-      const t = now + idx * 0.065;
-      osc.frequency.setValueAtTime(freq, t);
-      gain.gain.setValueAtTime(0.11, t);
-      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.22);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(t);
-      osc.stop(t + 0.24);
-    });
   }
 
   /** Cartoon slide-whistle + tumble crash when the puppy falls */

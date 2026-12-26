@@ -192,17 +192,6 @@ body {
   box-shadow: 0 1px 0 #c93473;
 }
 
-.toy-btn-spin {
-  width: 100%;
-  padding: 13px 18px;
-  font-size: 16px;
-  letter-spacing: 0.04em;
-  border-color: #ffffff;
-  background: linear-gradient(180deg, #ff7bb3 0%, var(--pink-500) 100%);
-  color: #ffffff;
-  box-shadow: var(--shadow-toy);
-}
-
 .toy-btn-lg {
   width: 100%;
   padding: 13px 20px;
@@ -284,36 +273,15 @@ body {
   margin-top: 2px;
 }
 
-.quota-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.quota-chip {
+.turn-action-pill {
   font-family: var(--font-display);
   font-size: 12.5px;
   font-weight: 800;
   padding: 5px 12px;
   border-radius: var(--radius-pill);
-  border: 2px solid #ffffff;
-  box-shadow: 0 3px 8px rgba(176, 56, 108, 0.16);
-}
-
-.chip-pink {
-  background: #ff80b5;
-  color: #ffffff;
-}
-
-.chip-white {
   background: #ffffff;
-  color: var(--ink-900);
-  border-color: #d6dce8;
-}
-
-.chip-any {
-  background: linear-gradient(135deg, #8b5cf6, #ec4899);
-  color: #ffffff;
+  color: var(--pink-600);
+  border: 1.5px solid var(--pink-200);
 }
 
 /* --- Canvas Container --- */
@@ -500,8 +468,7 @@ body {
   margin-bottom: 10px;
 }
 
-.card-header h2,
-.free-mode-card h2 {
+.card-header h2 {
   margin: 0;
   font-family: var(--font-display);
   font-size: 15.5px;
@@ -509,7 +476,6 @@ body {
   color: var(--ink-900);
 }
 
-.key-hint,
 .sub-tag {
   font-size: 11.5px;
   font-weight: 700;
@@ -517,45 +483,6 @@ body {
   background: var(--pink-100);
   padding: 3px 9px;
   border-radius: var(--radius-pill);
-}
-
-.spinner-card {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-}
-
-.spinner-card .card-header {
-  width: 100%;
-}
-
-.spinner-wrap {
-  margin: 2px 0 12px;
-  display: flex;
-  justify-content: center;
-}
-
-#spinnerCanvas {
-  width: 204px;
-  height: 204px;
-  border-radius: 50%;
-  transition: transform 0.16s ease, filter 0.16s ease;
-}
-
-#spinnerCanvas.is-ready {
-  cursor: pointer;
-  filter: drop-shadow(0 0 10px rgba(236, 75, 142, 0.34));
-}
-
-#spinnerCanvas.is-ready:hover {
-  transform: scale(1.03);
-}
-
-.free-mode-card p {
-  margin: 8px 0 0;
-  font-size: 13.5px;
-  line-height: 1.6;
-  color: var(--ink-700);
 }
 
 /* --- Player List --- */
@@ -728,46 +655,6 @@ body {
   margin-bottom: 8px;
 }
 
-.mode-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 10px;
-}
-
-.mode-option input {
-  position: absolute;
-  opacity: 0;
-  pointer-events: none;
-}
-
-.mode-box {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 11px 12px;
-  border-radius: var(--radius-md);
-  border: 2px solid #f2d5e3;
-  background: #fffafc;
-  cursor: pointer;
-  transition: border-color 0.15s ease, background 0.15s ease;
-}
-
-.mode-box strong {
-  font-size: 14px;
-  color: var(--ink-900);
-}
-
-.mode-box small {
-  font-size: 11.5px;
-  line-height: 1.4;
-  color: var(--ink-500);
-}
-
-.mode-option input:checked + .mode-box {
-  border-color: var(--pink-500);
-  background: #fff0f6;
-}
-
 .count-row {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
@@ -921,9 +808,5 @@ body {
 
   .board-panel {
     padding: 12px;
-  }
-
-  .mode-grid {
-    grid-template-columns: 1fr;
   }
 }

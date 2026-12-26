@@ -29,7 +29,6 @@ jobs:
         run: |
           node --check js/physics.js
           node --check js/audio.js
-          node --check js/spinner.js
           node --check js/renderer.js
           node --check js/game.js
 

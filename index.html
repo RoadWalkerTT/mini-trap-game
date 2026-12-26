@@ -37,10 +37,10 @@
             <span id="turnPlayerDot" class="turn-dot"></span>
             <div>
               <div id="turnTitle" class="turn-title">玩家 1 的回合</div>
-              <div id="turnHint" class="turn-hint">點擊右側轉盤決定要敲哪種冰塊</div>
+              <div id="turnHint" class="turn-hint">點擊盤面上任意 1 塊冰塊敲落</div>
             </div>
           </div>
-          <div id="quotaChips" class="quota-chips"></div>
+          <span class="turn-action-pill">每回合敲 1 塊</span>
         </div>
 
         <div class="canvas-stage">
@@ -76,26 +76,8 @@
         </div>
       </section>
 
-      <!-- Right Control Dock: Spinner + Players + Move Log -->
+      <!-- Right Control Dock: Players + Move Log -->
       <aside class="control-dock">
-        <!-- Interactive Physical-Style Spinner Card -->
-        <section id="spinnerCard" class="dock-card spinner-card" aria-label="命運轉盤">
-          <div class="card-header">
-            <h2>命運轉盤</h2>
-            <span class="key-hint">空白鍵可轉</span>
-          </div>
-          <div class="spinner-wrap">
-            <canvas id="spinnerCanvas" width="210" height="210" aria-label="點擊轉動命運轉盤"></canvas>
-          </div>
-          <button id="spinBtn" class="toy-btn toy-btn-spin" type="button">轉動轉盤！</button>
-        </section>
-
-        <!-- Free Strategy Mode Indicator -->
-        <section id="freeModeBadge" class="dock-card free-mode-card" hidden>
-          <h2>自由策略模式</h2>
-          <p>免轉盤！每回合可自由挑選盤面上任意 1 塊粉紅或白色冰塊敲擊，考驗極限結構平衡。</p>
-        </section>
-
         <!-- Players Roster -->
         <section class="dock-card" aria-label="玩家順位與戰績">
           <div class="card-header">
@@ -126,26 +108,6 @@
 
       <div class="modal-body">
         <div class="field-group">
-          <div class="field-label">遊戲模式</div>
-          <div class="mode-grid">
-            <label class="mode-option">
-              <input type="radio" name="gameMode" value="spinner" checked />
-              <span class="mode-box">
-                <strong>經典轉盤模式</strong>
-                <small>還原實體玩具，先轉盤再敲指定顏色冰塊</small>
-              </span>
-            </label>
-            <label class="mode-option">
-              <input type="radio" name="gameMode" value="free" />
-              <span class="mode-box">
-                <strong>自由策略模式</strong>
-                <small>每回合任敲 1 塊，純粹結構心理博弈</small>
-              </span>
-            </label>
-          </div>
-        </div>
-
-        <div class="field-group">
           <div class="field-label">玩家人數</div>
           <div class="count-row">
             <button class="count-btn is-selected" data-count="2" type="button">2 人</button>
@@ -175,9 +137,8 @@
       </div>
       <div class="modal-body rules-body">
         <ol class="rules-list">
-          <li><strong>輪流轉盤：</strong>輪到你時，點擊轉盤（或按空白鍵）決定本回合要敲掉的冰塊顏色（粉紅、白色、粉 + 白、任選，或幸運跳過）。</li>
-          <li><strong>敲擊冰塊：</strong>點擊盤面上發亮的可敲冰塊，粉紅小槌就會敲落冰塊。小狗站立的正中央冰塊不可直接敲擊。</li>
-          <li><strong>真實物理連帶掉落：</strong>內圈冰塊依靠相鄰摩擦力與外框支撐。失去支撐的孤島或懸空冰塊會立刻連帶塌陷！</li>
+          <li><strong>輪流敲冰塊：</strong>每位玩家輪流從盤面上自由挑選 1 塊粉紅或白色冰塊點擊敲落，中央小狗站立的冰塊不可直接敲擊。</li>
+          <li><strong>真實物理連帶掉落：</strong>內圈冰塊依靠相鄰摩擦力與外框支撐。失去支撐的孤島或懸空冰塊會立刻連帶塌陷。</li>
           <li><strong>勝負判定：</strong>讓中央小狗失去平衡掉入陷阱的玩家落敗，其餘倖存玩家獲勝！</li>
         </ol>
       </div>
@@ -192,7 +153,7 @@
     <div class="modal-card gameover-card">
       <div id="gameOverBadge" class="gameover-badge">陷阱觸發！</div>
       <h2 id="gameOverTitle" class="gameover-title">玩家 1 讓小狗掉下去了！</h2>
-      <p id="gameOverSub" class="gameover-sub">本局勝出者：小狗電腦</p>
+      <p id="gameOverSub" class="gameover-sub">本局勝出者：玩家 2</p>
       <div id="gameOverStats" class="gameover-stats"></div>
       <div class="modal-foot modal-foot-split">
         <button id="btnChangeSetup" class="toy-btn" type="button">更改設定</button>
