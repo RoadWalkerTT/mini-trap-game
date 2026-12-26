@@ -77,10 +77,30 @@ export class BoardRenderer {
     this.cy = 250;
     this.hexR = 36;
     this.blockH = 26;
+    this._rafId = null;
+    this._destroyed = false;
+    this._boundListeners = [];
 
     this._bindEvents();
     this.resize();
     this._startLoop();
+  }
+
+  destroy() {
+    this._destroyed = true;
+    if (this._rafId !== null) {
+      cancelAnimationFrame(this._rafId);
+      this._rafId = null;
+    }
+    if (this._resizeObserver) {
+      this._resizeObserver.disconnect();
+      this._resizeObserver = null;
+    }
+    for (const [target, event, fn] of this._boundListeners) {
+      target.removeEventListener(event, fn);
+    }
+    this._boundListeners = [];
+    this.canvas.style.cursor = 'default';
   }
 
   setBoardState({ board, validKeys = [], stabilityInfo, wobbleEnabled = true, interactive = true }) {
@@ -239,11 +259,16 @@ export class BoardRenderer {
       });
     };
 
+    const listen = (target, event, fn) => {
+      target.addEventListener(event, fn);
+      this._boundListeners.push([target, event, fn]);
+    };
+
     if (typeof ResizeObserver !== 'undefined' && this.canvas.parentElement) {
       this._resizeObserver = new ResizeObserver(scheduleResize);
       this._resizeObserver.observe(this.canvas.parentElement);
     } else {
-      window.addEventListener('resize', scheduleResize);
+      listen(window, 'resize', scheduleResize);
     }
 
     const getLocalPos = (e) => {
@@ -254,7 +279,7 @@ export class BoardRenderer {
       };
     };
 
-    this.canvas.addEventListener('pointermove', (e) => {
+    listen(this.canvas, 'pointermove', (e) => {
       // Do not stick floating hover previews on touch devices
       if (e.pointerType === 'touch') return;
       const pos = getLocalPos(e);
@@ -266,7 +291,7 @@ export class BoardRenderer {
       this._updateCursor();
     });
 
-    this.canvas.addEventListener('pointerleave', () => {
+    listen(this.canvas, 'pointerleave', () => {
       if (this.hoveredKey !== null) {
         this.hoveredKey = null;
         this.onHexHover(null);
@@ -274,7 +299,7 @@ export class BoardRenderer {
       this.canvas.style.cursor = 'default';
     });
 
-    this.canvas.addEventListener('pointerdown', (e) => {
+    listen(this.canvas, 'pointerdown', (e) => {
       if (e.pointerType === 'touch') {
         this.hoveredKey = null;
       }
@@ -324,13 +349,14 @@ export class BoardRenderer {
   _startLoop() {
     let prev = performance.now();
     const tick = (now) => {
+      if (this._destroyed) return;
       const dt = Math.min(0.05, (now - prev) / 1000);
       prev = now;
       this._update(dt, now);
       this._draw(now);
-      requestAnimationFrame(tick);
+      this._rafId = requestAnimationFrame(tick);
     };
-    requestAnimationFrame(tick);
+    this._rafId = requestAnimationFrame(tick);
   }
 
   _update(dt, now) {

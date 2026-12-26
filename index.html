@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>MINI TRAP GAME — 敲冰塊陷阱派對網頁版</title>
+  <title>MINI TRAP GAME — 9 合 1 派對桌遊網頁版</title>
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
@@ -11,8 +11,8 @@
     <!-- Top Toybox Header -->
     <header class="topbar">
       <div class="brand-lockup">
-        <div class="brand-pill">AGES 3+ · 2–4 PLAYERS</div>
-        <h1 class="brand-title">MINI TRAP GAME</h1>
+        <div id="brandPill" class="brand-pill">抽積木／物理平衡 · 2–4 PLAYERS</div>
+        <h1 id="brandTitle" class="brand-title">敲冰塊陷阱</h1>
       </div>
 
       <nav class="topbar-actions" aria-label="遊戲控制列">
@@ -28,10 +28,16 @@
       </nav>
     </header>
 
+    <!-- 9-Game Toybox Switcher Bar -->
+    <section class="catalog-bar" aria-label="派對桌遊選單">
+      <div id="categoryTabs" class="category-tabs" role="tablist" aria-label="遊戲分類"></div>
+      <div id="gamePicker" class="game-picker" role="group" aria-label="選擇遊戲"></div>
+    </section>
+
     <!-- Main Asymmetric Tabletop Workspace -->
     <main class="stage-grid">
-      <!-- Left Hero: Isometric 37-Hex Tabletop Board -->
-      <section class="board-panel" aria-label="敲冰塊遊戲盤面">
+      <!-- Left Hero: Interactive Tabletop Canvas -->
+      <section class="board-panel" aria-label="遊戲盤面">
         <div id="turnBanner" class="turn-banner" role="status" aria-live="polite">
           <div class="turn-banner-main">
             <span id="turnPlayerDot" class="turn-dot"></span>
@@ -45,7 +51,7 @@
         </div>
 
         <div class="canvas-stage">
-          <canvas id="boardCanvas" aria-label="六角形敲冰塊立體盤面"></canvas>
+          <canvas id="boardCanvas" aria-label="互動桌遊畫布"></canvas>
           <div id="toast" class="stage-toast" role="alert" aria-live="assertive"></div>
         </div>
 
@@ -53,7 +59,7 @@
         <div class="board-footer">
           <div class="stability-box">
             <div class="stability-head">
-              <span class="stability-label">中央結構穩定度</span>
+              <span id="stabilityLabel" class="stability-label">中央結構穩定度</span>
               <span id="stabilityTag" class="stability-tag" data-status="safe">結構穩固</span>
               <strong id="stabilityValue" class="stability-num">100%</strong>
             </div>
@@ -62,24 +68,12 @@
             </div>
           </div>
 
-          <div class="block-counter" aria-label="剩餘冰塊統計">
-            <div class="counter-chip">
-              <span class="hex-swatch swatch-pink"></span>
-              <span>粉紅</span>
-              <strong id="pinkCount">18</strong>
-            </div>
-            <div class="counter-chip">
-              <span class="hex-swatch swatch-white"></span>
-              <span>白色</span>
-              <strong id="whiteCount">18</strong>
-            </div>
-          </div>
+          <div id="counterStrip" class="block-counter" aria-label="即時盤面統計"></div>
         </div>
       </section>
 
       <!-- Right Control Dock: Players + Move Log -->
       <aside class="control-dock">
-        <!-- Players Roster -->
         <section class="dock-card" aria-label="玩家順位與戰績">
           <div class="card-header">
             <h2>玩家順位</h2>
@@ -88,7 +82,6 @@
           <div id="playerList" class="player-list"></div>
         </section>
 
-        <!-- Compact Move Feed -->
         <section class="dock-card log-card" aria-label="戰況紀錄">
           <div class="card-header">
             <h2>近期動作</h2>
@@ -124,7 +117,7 @@
       </div>
 
       <div class="modal-foot">
-        <button id="btnStartMatch" class="toy-btn toy-btn-primary toy-btn-lg" type="button">開始新對戰！</button>
+        <button id="btnStartMatch" class="toy-btn toy-btn-primary toy-btn-lg" type="button" data-autofocus>開始新對戰！</button>
       </div>
     </div>
   </div>
@@ -133,15 +126,11 @@
   <div id="rulesModal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="rulesTitle">
     <div class="modal-card">
       <div class="modal-head">
-        <h2 id="rulesTitle">MINI TRAP GAME 遊戲規則</h2>
+        <h2 id="rulesTitle">遊戲規則</h2>
         <button id="rulesClose" class="icon-close" type="button" aria-label="關閉">×</button>
       </div>
       <div class="modal-body rules-body">
-        <ol class="rules-list">
-          <li><strong>輪流敲冰塊：</strong>每位玩家輪流從盤面上自由挑選 1 塊粉紅或白色冰塊點擊敲落，中央小狗站立的冰塊不可直接敲擊。</li>
-          <li><strong>真實橫向夾持力學：</strong>所有冰塊（含外圈）皆靠相鄰冰塊與剛性外框的「對側夾持（180°）」或「三向拱形支撐（120°）」維持平衡；單側懸空或失去對向壓力的冰塊會立刻連鎖崩塌。</li>
-          <li><strong>勝負判定：</strong>讓中央小狗失去平衡掉入陷阱的玩家落敗，其餘倖存玩家獲勝！</li>
-        </ol>
+        <ol id="rulesList" class="rules-list"></ol>
       </div>
       <div class="modal-foot">
         <button id="rulesOk" class="toy-btn toy-btn-primary" type="button" data-autofocus>我知道了</button>
@@ -156,7 +145,7 @@
         <div id="gameOverBadge" class="gameover-badge">陷阱觸發！</div>
         <button id="gameOverClose" class="icon-close" type="button" aria-label="關閉檢視盤面">×</button>
       </div>
-      <h2 id="gameOverTitle" class="gameover-title">玩家 1 讓小狗掉下去了！</h2>
+      <h2 id="gameOverTitle" class="gameover-title">玩家 1 觸發失敗！</h2>
       <p id="gameOverSub" class="gameover-sub">本局勝出者：玩家 2</p>
       <div id="gameOverStats" class="gameover-stats"></div>
       <div class="modal-foot modal-foot-split">

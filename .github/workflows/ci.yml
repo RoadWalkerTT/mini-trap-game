@@ -31,6 +31,15 @@ jobs:
           node --check js/audio.js
           node --check js/renderer.js
           node --check js/game.js
+          node --check js/engines/balance-engines.js
+          node --check js/engines/trigger-engines.js
+          node --check js/engines/icecool-engine.js
+          node --check js/games/canvas-base.js
+          node --check js/games/mini-trap-game.js
+          node --check js/games/balance-games.js
+          node --check js/games/trigger-games.js
+          node --check js/games/icecool-game.js
+          node --check scripts/privacy-check.mjs
 
       - name: Run privacy check canary self-test
         run: npm run privacy-self-test

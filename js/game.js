@@ -1,19 +1,42 @@
 /**
- * Mini Trap Game — Main Game Controller & UI Orchestrator
- * Classic pure rule: players take turns knocking any 1 outer/inner block until the puppy falls.
+ * Tabletop Party Toybox — Unified 9-Game Hub Controller
+ * Coordinates 9 tabletop party games with shared 2-4 player roster, AI opponents,
+ * fair first-turn rotation, synthesized toy audio, and accessible modals.
  */
 
-import {
-  createBoard,
-  cloneBoard,
-  knockBlock,
-  getValidMoves,
-  analyzeBoardStability,
-  chooseAIMove,
-  hexKey,
-} from './physics.js';
 import { ToyAudio } from './audio.js';
-import { BoardRenderer } from './renderer.js';
+import { createMiniTrapController } from './games/mini-trap-game.js';
+import {
+  createJengaController,
+  createNoahsArkController,
+  createAppleTreeController,
+  createRhinoHeroController,
+} from './games/balance-games.js';
+import {
+  createPirateController,
+  createCrocDentistController,
+  createSpillBeansController,
+} from './games/trigger-games.js';
+import { createIcecoolController } from './games/icecool-game.js';
+
+const GAME_FACTORIES = [
+  createMiniTrapController,
+  createJengaController,
+  createNoahsArkController,
+  createAppleTreeController,
+  createRhinoHeroController,
+  createPirateController,
+  createCrocDentistController,
+  createSpillBeansController,
+  createIcecoolController,
+];
+
+const CATEGORIES = [
+  { id: 'all', label: '全部 9 款' },
+  { id: 'balance', label: '1. 抽積木／物理平衡' },
+  { id: 'trigger', label: '2. 輪流觸發機關' },
+  { id: 'flick', label: '3. 企鵝主題／手指彈射' },
+];
 
 const DEFAULT_CONFIG = {
   players: [
@@ -22,29 +45,40 @@ const DEFAULT_CONFIG = {
   ],
 };
 
-class MiniTrapGame {
+class PartyToyboxHub {
   constructor() {
     this.audio = new ToyAudio();
     this.config = structuredClone(DEFAULT_CONFIG);
     this.wobbleEnabled = true;
 
-    this.board = null;
+    this.games = GAME_FACTORIES.map((fn) => fn());
+    this.activeCategory = 'all';
+    this.activeGame = null;
+
     this.starterIndex = 0;
     this.turnIndex = 0;
     this.turnCount = 1;
-    this.phase = 'knock'; // 'knock' | 'animating' | 'gameover'
+    this.phase = 'active'; // 'active' | 'busy' | 'gameover'
     this.logs = [];
     this.roundToken = 0;
     this._lastFocusBeforeModal = null;
 
     this._cacheElements();
-    this._initComponents();
     this._bindUI();
-    this.startNewRound();
+    this._renderCategoryTabs();
+
+    const hashId = window.location.hash.replace(/^#/, '');
+    const initialGame = this.games.find((g) => g.id === hashId) || this.games[0];
+    this.selectGame(initialGame.id, { updateHash: false });
   }
 
   _cacheElements() {
     this.el = {
+      brandTitle: document.getElementById('brandTitle'),
+      brandPill: document.getElementById('brandPill'),
+      categoryTabs: document.getElementById('categoryTabs'),
+      gamePicker: document.getElementById('gamePicker'),
+
       boardCanvas: document.getElementById('boardCanvas'),
       turnBanner: document.getElementById('turnBanner'),
       turnPlayerDot: document.getElementById('turnPlayerDot'),
@@ -52,11 +86,11 @@ class MiniTrapGame {
       turnHint: document.getElementById('turnHint'),
       turnActionPill: document.getElementById('turnActionPill'),
       btnShowResult: document.getElementById('btnShowResult'),
+      stabilityLabel: document.getElementById('stabilityLabel'),
       stabilityValue: document.getElementById('stabilityValue'),
       stabilityFill: document.getElementById('stabilityFill'),
       stabilityTag: document.getElementById('stabilityTag'),
-      pinkCount: document.getElementById('pinkCount'),
-      whiteCount: document.getElementById('whiteCount'),
+      counterStrip: document.getElementById('counterStrip'),
       playerList: document.getElementById('playerList'),
       moveLog: document.getElementById('moveLog'),
       toast: document.getElementById('toast'),
@@ -79,6 +113,8 @@ class MiniTrapGame {
 
       // Rules modal
       rulesModal: document.getElementById('rulesModal'),
+      rulesTitle: document.getElementById('rulesTitle'),
+      rulesList: document.getElementById('rulesList'),
       rulesClose: document.getElementById('rulesClose'),
       rulesOk: document.getElementById('rulesOk'),
 
@@ -94,24 +130,13 @@ class MiniTrapGame {
     };
   }
 
-  _initComponents() {
-    this.renderer = new BoardRenderer(this.el.boardCanvas, {
-      onHexClick: (key) => this._handleBoardClick(key),
-    });
-  }
-
   _bindUI() {
-    this.el.btnQuick2P.addEventListener('click', () => {
-      this._applyQuickPreset('2p');
-    });
-
-    this.el.btnQuickAI.addEventListener('click', () => {
-      this._applyQuickPreset('ai');
-    });
+    this.el.btnQuick2P.addEventListener('click', () => this._applyQuickPreset('2p'));
+    this.el.btnQuickAI.addEventListener('click', () => this._applyQuickPreset('ai'));
 
     this.el.btnRestart.addEventListener('click', () => {
       this.startNewRound({ rotateStarter: false });
-      this.showToast('已重新排列 37 塊冰塊！');
+      this.showToast(`已重新開始「${this.activeGame.name}」！`);
     });
 
     this.el.btnSound.addEventListener('click', () => {
@@ -125,11 +150,14 @@ class MiniTrapGame {
       this.wobbleEnabled = !this.wobbleEnabled;
       this.el.btnWobble.setAttribute('aria-pressed', String(this.wobbleEnabled));
       this.el.btnWobble.textContent = this.wobbleEnabled ? '晃動警示：開' : '晃動警示：關';
-      this._syncRenderer();
+      if (this.activeGame) this.activeGame.setWobble(this.wobbleEnabled);
     });
 
     // Rules modal
-    this.el.btnRules.addEventListener('click', () => this._openModal(this.el.rulesModal));
+    this.el.btnRules.addEventListener('click', () => {
+      this._renderRulesModal();
+      this._openModal(this.el.rulesModal);
+    });
     this.el.rulesClose.addEventListener('click', () => this._closeModal(this.el.rulesModal));
     this.el.rulesOk.addEventListener('click', () => this._closeModal(this.el.rulesModal));
 
@@ -146,7 +174,7 @@ class MiniTrapGame {
 
     this.el.btnStartMatch.addEventListener('click', () => this._applySetupAndStart());
 
-    // Game over modal (dismissible so players can inspect the fallen board & move log)
+    // Game over modal
     this.el.gameOverClose.addEventListener('click', () => this._closeModal(this.el.gameOverModal));
     this.el.btnShowResult.addEventListener('click', () => this._openModal(this.el.gameOverModal));
     this.el.btnRematch.addEventListener('click', () => {
@@ -158,7 +186,6 @@ class MiniTrapGame {
       this._openSetupModal();
     });
 
-    // Backdrop click to close any open modal
     const allModals = [this.el.setupModal, this.el.rulesModal, this.el.gameOverModal];
     allModals.forEach((modal) => {
       modal.addEventListener('click', (e) => {
@@ -166,7 +193,6 @@ class MiniTrapGame {
       });
     });
 
-    // Keyboard Escape closes the currently open modal
     window.addEventListener('keydown', (e) => {
       if (e.key !== 'Escape') return;
       for (const modal of allModals) {
@@ -177,174 +203,154 @@ class MiniTrapGame {
         }
       }
     });
+
+    window.addEventListener('hashchange', () => {
+      const id = window.location.hash.replace(/^#/, '');
+      if (id && this.activeGame?.id !== id && this.games.some((g) => g.id === id)) {
+        this.selectGame(id, { updateHash: false });
+      }
+    });
   }
 
   get currentPlayer() {
     return this.config.players[this.turnIndex];
   }
 
-  _openModal(modal) {
-    this._lastFocusBeforeModal = document.activeElement instanceof HTMLElement
-      ? document.activeElement
-      : null;
-    modal.hidden = false;
-    const focusTarget = modal.querySelector('[data-autofocus], button, input, select');
-    if (focusTarget instanceof HTMLElement) {
-      focusTarget.focus();
-    }
+  _renderCategoryTabs() {
+    this.el.categoryTabs.innerHTML = CATEGORIES.map((cat) => {
+      const active = cat.id === this.activeCategory;
+      return `<button class="cat-tab ${active ? 'is-active' : ''}" type="button" data-cat="${cat.id}" aria-pressed="${active}">${this._escapeHtml(cat.label)}</button>`;
+    }).join('');
+
+    this.el.categoryTabs.querySelectorAll('.cat-tab').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.activeCategory = btn.dataset.cat;
+        this._renderCategoryTabs();
+        this._renderGamePicker();
+      });
+    });
   }
 
-  _closeModal(modal) {
-    if (modal.hidden) return;
-    modal.hidden = true;
-    if (this._lastFocusBeforeModal && document.contains(this._lastFocusBeforeModal)) {
-      this._lastFocusBeforeModal.focus();
-    }
-    this._lastFocusBeforeModal = null;
+  _renderGamePicker() {
+    const filtered = this.activeCategory === 'all'
+      ? this.games
+      : this.games.filter((g) => g.category === this.activeCategory);
+
+    this.el.gamePicker.innerHTML = filtered
+      .map((g) => {
+        const active = this.activeGame?.id === g.id;
+        return `
+          <button
+            class="game-chip ${active ? 'is-active' : ''}"
+            type="button"
+            data-game="${g.id}"
+            aria-pressed="${active}"
+          >
+            <span class="game-chip-name">${this._escapeHtml(g.name)}</span>
+            <span class="game-chip-sub">${this._escapeHtml(g.englishName)}</span>
+          </button>
+        `;
+      })
+      .join('');
+
+    this.el.gamePicker.querySelectorAll('.game-chip').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.selectGame(btn.dataset.game);
+      });
+    });
   }
 
-  _applyQuickPreset(preset) {
-    if (preset === '2p') {
-      this.config = {
-        players: [
-          { name: '玩家 1', type: 'human', aiLevel: 'smart', colorIdx: 0, wins: 0 },
-          { name: '玩家 2', type: 'human', aiLevel: 'smart', colorIdx: 1, wins: 0 },
-        ],
-      };
-      this.starterIndex = 0;
-      this.startNewRound({ rotateStarter: false });
-      this.showToast('已切換為「雙人同機對決」！');
-    } else {
-      this.config = {
-        players: [
-          { name: '玩家 1', type: 'human', aiLevel: 'smart', colorIdx: 0, wins: 0 },
-          { name: '小狗電腦', type: 'ai', aiLevel: 'smart', colorIdx: 1, wins: 0 },
-        ],
-      };
-      this.starterIndex = 0;
-      this.startNewRound({ rotateStarter: false });
-      this.showToast('已切換為「單人對戰 AI」！');
+  selectGame(gameId, { updateHash = true } = {}) {
+    const nextGame = this.games.find((g) => g.id === gameId);
+    if (!nextGame) return;
+
+    this.roundToken++;
+    if (this.activeGame) {
+      this.activeGame.unmount();
     }
+
+    this.activeGame = nextGame;
+    this.el.brandTitle.textContent = nextGame.name;
+    this.el.brandPill.textContent = `${nextGame.categoryLabel} · 2–4 PLAYERS`;
+    this.el.turnActionPill.textContent = nextGame.badgeText;
+    document.title = `${nextGame.name} (${nextGame.englishName}) — 派對桌遊網頁版`;
+
+    if (updateHash && window.location.hash !== `#${nextGame.id}`) {
+      history.replaceState(null, '', `#${nextGame.id}`);
+    }
+
+    this._renderGamePicker();
+
+    // Mount active game onto the shared high-DPI canvas
+    this.activeGame.mount(this.el.boardCanvas, {
+      audio: this.audio,
+      getCurrentPlayer: () => this.currentPlayer,
+      getPlayers: () => this.config.players,
+      onBusy: (flag) => {
+        if (this.phase === 'gameover') return;
+        this.phase = flag ? 'busy' : 'active';
+        this._updateUI();
+      },
+      onTelemetry: (data) => this._renderTelemetry(data),
+      onLog: (msg) => {
+        this._addLog(msg);
+        this._renderLogs();
+      },
+      onToast: (msg) => this.showToast(msg),
+      onTurnComplete: () => this._advanceTurn(),
+      onRoundEnd: (payload) => this._handleRoundEnd(payload),
+    });
+
+    this.starterIndex = 0;
+    this.startNewRound({ rotateStarter: false });
   }
 
   startNewRound({ rotateStarter = false } = {}) {
+    if (!this.activeGame) return;
     this.roundToken++;
-    this.board = createBoard();
+
     if (rotateStarter && this.config.players.length > 1) {
       this.starterIndex = (this.starterIndex + 1) % this.config.players.length;
     } else if (this.starterIndex >= this.config.players.length) {
       this.starterIndex = 0;
     }
+
     this.turnIndex = this.starterIndex;
     this.turnCount = 1;
+    this.phase = 'active';
     this.logs = [];
-
-    this.renderer.resetVisuals();
     this._closeModal(this.el.gameOverModal);
 
-    this._addLog(`新局開始！由 ${this.currentPlayer.name} 先攻，小心別讓小狗掉下去。`);
+    this.activeGame.startRound({
+      players: this.config.players,
+      currentPlayerIdx: this.turnIndex,
+      wobbleEnabled: this.wobbleEnabled,
+    });
+
+    this._addLog(`【${this.activeGame.name}】新局開始！由 ${this.currentPlayer.name} 先攻。`);
     this._beginTurn();
   }
 
   _beginTurn() {
     const token = this.roundToken;
-    this.phase = 'knock';
+    this.phase = 'active';
+    this.activeGame.setTurn({
+      player: this.currentPlayer,
+      playerIdx: this.turnIndex,
+      players: this.config.players,
+    });
     this._updateUI();
 
     if (this.currentPlayer.type === 'ai') {
-      this._scheduleAIKnock(token);
-    }
-  }
-
-  _handleBoardClick(key) {
-    if (this.phase !== 'knock') return;
-    if (this.currentPlayer.type !== 'human') return;
-
-    if (key === hexKey(0, 0)) {
-      this.audio.playBlockedBoop();
-      this.renderer.triggerCenterBump();
-      this.showToast('小狗正站在中間這塊冰上，不能直接敲擊喔！');
-      return;
-    }
-
-    const keys = getValidMoves(this.board);
-    if (!keys.includes(key)) return;
-
-    this._executeKnock(key);
-  }
-
-  _scheduleAIKnock(token) {
-    setTimeout(() => {
-      if (token !== this.roundToken || this.phase !== 'knock') return;
-      const pick = chooseAIMove(this.board, this.currentPlayer.aiLevel);
-      if (pick) {
-        this._executeKnock(pick);
-      }
-    }, 620);
-  }
-
-  _executeKnock(key) {
-    const token = this.roundToken;
-    const player = this.currentPlayer;
-    const cell = this.board.get(key);
-    if (!cell || !cell.standing) return;
-
-    this.phase = 'animating';
-    this._updateUI();
-
-    const boardBefore = cloneBoard(this.board);
-
-    this.renderer.animateHammerStrike(key, () => {
-      if (token !== this.roundToken) return;
-
-      this.audio.playHammerHit();
-      const result = knockBlock(this.board, key);
-      if (!result.ok) {
-        this.phase = 'knock';
-        this._updateUI();
-        return;
-      }
-
-      this.renderer.spawnFallingWaves(result.waves, boardBefore);
-
-      const cascadeCount = result.allFallen.length - 1;
-      for (let i = 0; i < Math.min(cascadeCount, 8); i++) {
-        this.audio.playBlockClatter(0.09 + i * 0.055, i % 4);
-      }
-
-      const colorName = cell.color === 'pink' ? '粉紅' : '白色';
-
-      if (result.puppyFell) {
-        const centerWaveIdx = Math.max(0, result.waves.findIndex((w) => w.includes(hexKey(0, 0))));
-        this.audio.playPuppyFall(centerWaveIdx * 0.105);
-        this._addLog(`${player.name} 敲掉了${colorName}冰塊，小狗失去支撐掉入陷阱！`);
-        this.phase = 'gameover';
-        this._updateUI();
-
-        const modalDelay = 1080 + centerWaveIdx * 110;
-        setTimeout(() => {
-          if (token !== this.roundToken) return;
-          this._finishRound(player);
-        }, modalDelay);
-        return;
-      }
-
-      if (cascadeCount > 0) {
-        this._addLog(`${player.name} 敲掉${colorName}冰塊，連帶震落 ${cascadeCount} 塊冰！`);
-      } else {
-        this._addLog(`${player.name} 穩穩敲掉 1 塊${colorName}冰塊。`);
-      }
-
-      this._updateUI();
-
       setTimeout(() => {
-        if (token !== this.roundToken) return;
-        this._advanceTurn();
-      }, 420);
-    });
+        if (token !== this.roundToken || this.phase !== 'active') return;
+        this.activeGame.triggerAIMove(this.currentPlayer);
+      }, 620);
+    }
   }
 
   _advanceTurn() {
+    if (this.phase === 'gameover') return;
     this.turnIndex = (this.turnIndex + 1) % this.config.players.length;
     if (this.turnIndex === this.starterIndex) {
       this.turnCount++;
@@ -359,53 +365,77 @@ class MiniTrapGame {
     this.el.turnBanner.classList.add('is-switching');
   }
 
-  _finishRound(loser) {
-    const winners = this.config.players.filter((p) => p !== loser);
+  _handleRoundEnd({ loser = null, winner = null, customTitle = null, customSub = null, summary = '', delayMs = 760 }) {
+    const token = this.roundToken;
+    this.phase = 'gameover';
+    let winners = [];
+
+    if (winner) {
+      winners = [winner];
+    } else if (loser) {
+      winners = this.config.players.filter((p) => p !== loser);
+    }
+
     winners.forEach((w) => {
       w.wins = (w.wins || 0) + 1;
     });
 
     const winnerNames = winners.map((w) => w.name).join('、');
-    this.el.gameOverBadge.textContent = '陷阱觸發！';
-    this.el.gameOverTitle.textContent = `${loser.name} 讓小狗掉下去了！`;
+    this.el.gameOverBadge.textContent = `${this.activeGame.name} · 結算`;
+    this.el.gameOverTitle.textContent = customTitle || `${loser.name} 觸發失敗！`;
     this.el.gameOverSub.textContent =
-      winners.length === 1
-        ? `本局勝出者：${winnerNames}`
-        : `本局倖存勝出：${winnerNames}`;
+      customSub ||
+      (winners.length === 1 ? `本局勝出者：${winnerNames}` : `本局倖存勝出：${winnerNames}`);
 
-    const standingLeft = [...this.board.values()].filter((c) => c.standing).length;
     this.el.gameOverStats.innerHTML = `
       <div class="stat-pill"><span>總回合數</span><strong>第 ${this.turnCount} 輪</strong></div>
-      <div class="stat-pill"><span>累計掉落</span><strong>${37 - standingLeft} / 37 塊</strong></div>
+      <div class="stat-pill"><span>本局紀錄</span><strong>${this._escapeHtml(summary || '對局結束')}</strong></div>
     `;
 
     this._updateUI();
-    this._openModal(this.el.gameOverModal);
+    if (delayMs > 0) {
+      setTimeout(() => {
+        if (token !== this.roundToken || this.phase !== 'gameover') return;
+        this._openModal(this.el.gameOverModal);
+      }, delayMs);
+    } else {
+      this._openModal(this.el.gameOverModal);
+    }
   }
 
-  _syncRenderer() {
-    const stabilityInfo = analyzeBoardStability(this.board);
-    const validKeys =
-      this.phase === 'knock' && this.currentPlayer.type === 'human'
-        ? getValidMoves(this.board)
-        : [];
+  _renderTelemetry({ stability = 100, status = 'safe', tagOverride = null, label = '結構穩定度', counters = [] }) {
+    this.el.stabilityLabel.textContent = label;
+    this.el.stabilityValue.textContent = `${stability}%`;
+    this.el.stabilityFill.style.width = `${stability}%`;
+    this.el.stabilityFill.dataset.status = status;
 
-    this.renderer.setBoardState({
-      board: this.board,
-      validKeys,
-      stabilityInfo,
-      wobbleEnabled: this.wobbleEnabled,
-      interactive: this.phase === 'knock' && this.currentPlayer.type === 'human',
-    });
+    let tagText = tagOverride;
+    if (!tagText) {
+      if (status === 'collapsed') tagText = '已觸發／崩塌';
+      else if (status === 'danger') tagText = '高度危險！';
+      else if (status === 'warning') tagText = '開始緊張';
+      else tagText = '狀態穩定';
+    }
+    this.el.stabilityTag.textContent = tagText;
+    this.el.stabilityTag.dataset.status = status;
 
-    return stabilityInfo;
+    this.el.counterStrip.innerHTML = counters
+      .map(
+        (c) => `
+          <div class="counter-chip">
+            <span class="hex-swatch swatch-${this._escapeHtml(c.swatch || 'pink')}"></span>
+            <span>${this._escapeHtml(c.label)}</span>
+            <strong>${this._escapeHtml(c.value)}</strong>
+          </div>
+        `
+      )
+      .join('');
   }
 
   _updateUI() {
-    const stabilityInfo = this._syncRenderer();
     const player = this.currentPlayer;
+    const isGameOver = this.phase === 'gameover';
 
-    // Quick preset pill sync
     const isQuick2P =
       this.config.players.length === 2 &&
       this.config.players[0].type === 'human' &&
@@ -420,55 +450,24 @@ class MiniTrapGame {
     this.el.btnQuickAI.classList.toggle('is-active', isQuickAI);
     this.el.btnQuickAI.setAttribute('aria-pressed', String(isQuickAI));
 
-    // Turn banner accent driven cleanly by data-player attribute (no inline style attributes)
     const pIdx = String(player.colorIdx ?? this.turnIndex % 4);
     this.el.turnBanner.dataset.player = pIdx;
     this.el.turnPlayerDot.dataset.player = pIdx;
     this.el.turnTitle.textContent = `${player.name} 的回合${player.type === 'ai' ? '（AI 思考中）' : ''}`;
 
-    const isGameOver = this.phase === 'gameover';
     this.el.turnActionPill.hidden = isGameOver;
     this.el.btnShowResult.hidden = !isGameOver;
 
-    if (this.phase === 'knock') {
-      this.el.turnHint.textContent =
-        player.type === 'human'
-          ? '點擊盤面上任意 1 塊粉紅或白色冰塊敲落'
-          : '電腦正在挑選要敲掉的冰塊...';
-    } else if (isGameOver) {
-      this.el.turnHint.textContent = '小狗掉進陷阱裡了！可檢視盤面或點擊右側再戰';
+    if (isGameOver) {
+      this.el.turnHint.textContent = '本局已結束！可檢視盤面或點擊右側再戰';
+    } else if (this.phase === 'busy') {
+      this.el.turnHint.textContent = '動作結算中...';
+    } else if (player.type === 'ai') {
+      this.el.turnHint.textContent = '電腦正在判斷最佳落點...';
     } else {
-      this.el.turnHint.textContent = '敲擊結算中...';
+      this.el.turnHint.textContent = this.activeGame.turnHintHuman;
     }
 
-    // Stability gauge
-    const pct = stabilityInfo.stability;
-    this.el.stabilityValue.textContent = `${pct}%`;
-    this.el.stabilityFill.style.width = `${pct}%`;
-    this.el.stabilityFill.dataset.status = stabilityInfo.status;
-
-    let tagText = '結構穩固';
-    if (stabilityInfo.status === 'collapsed') tagText = '已崩塌';
-    else if (stabilityInfo.safeMoveCount === 0) tagText = '絕境必倒！';
-    else if (stabilityInfo.status === 'danger') tagText = '隨時崩塌！';
-    else if (stabilityInfo.status === 'warning') tagText = '開始鬆動';
-
-    this.el.stabilityTag.textContent = tagText;
-    this.el.stabilityTag.dataset.status = stabilityInfo.status;
-
-    // Remaining pink & white non-center block counts
-    let pinkLeft = 0;
-    let whiteLeft = 0;
-    for (const c of this.board.values()) {
-      if (c.standing && !c.isCenter) {
-        if (c.color === 'pink') pinkLeft++;
-        else whiteLeft++;
-      }
-    }
-    this.el.pinkCount.textContent = String(pinkLeft);
-    this.el.whiteCount.textContent = String(whiteLeft);
-
-    // Player roster (uses semantic avatar-c0..c3 classes instead of inline style)
     this.el.playerList.innerHTML = this.config.players
       .map((p, idx) => {
         const active = idx === this.turnIndex && !isGameOver;
@@ -487,7 +486,10 @@ class MiniTrapGame {
       })
       .join('');
 
-    // Recent log feed
+    this._renderLogs();
+  }
+
+  _renderLogs() {
     this.el.moveLog.innerHTML = this.logs
       .slice(0, 7)
       .map((entry) => `<li>${this._escapeHtml(entry)}</li>`)
@@ -516,7 +518,56 @@ class MiniTrapGame {
       .replace(/"/g, '&quot;');
   }
 
-  // --- Setup Modal Logic ---
+  _openModal(modal) {
+    this._lastFocusBeforeModal = document.activeElement instanceof HTMLElement
+      ? document.activeElement
+      : null;
+    modal.hidden = false;
+    const focusTarget = modal.querySelector('[data-autofocus], button, input, select');
+    if (focusTarget instanceof HTMLElement) focusTarget.focus();
+  }
+
+  _closeModal(modal) {
+    if (modal.hidden) return;
+    modal.hidden = true;
+    if (this._lastFocusBeforeModal && document.contains(this._lastFocusBeforeModal)) {
+      this._lastFocusBeforeModal.focus();
+    }
+    this._lastFocusBeforeModal = null;
+  }
+
+  _renderRulesModal() {
+    if (!this.activeGame) return;
+    this.el.rulesTitle.textContent = `${this.activeGame.name}（${this.activeGame.englishName}）規則`;
+    this.el.rulesList.innerHTML = this.activeGame.rules
+      .map((rule) => `<li>${this._escapeHtml(rule)}</li>`)
+      .join('');
+  }
+
+  _applyQuickPreset(preset) {
+    if (preset === '2p') {
+      this.config = {
+        players: [
+          { name: '玩家 1', type: 'human', aiLevel: 'smart', colorIdx: 0, wins: 0 },
+          { name: '玩家 2', type: 'human', aiLevel: 'smart', colorIdx: 1, wins: 0 },
+        ],
+      };
+      this.starterIndex = 0;
+      this.startNewRound({ rotateStarter: false });
+      this.showToast('已切換為「雙人同機對決」！');
+    } else {
+      this.config = {
+        players: [
+          { name: '玩家 1', type: 'human', aiLevel: 'smart', colorIdx: 0, wins: 0 },
+          { name: '小狗電腦', type: 'ai', aiLevel: 'smart', colorIdx: 1, wins: 0 },
+        ],
+      };
+      this.starterIndex = 0;
+      this.startNewRound({ rotateStarter: false });
+      this.showToast('已切換為「單人對戰 AI」！');
+    }
+  }
+
   _openSetupModal() {
     this._draftPlayerCount = this.config.players.length;
     this._draftPlayers = [0, 1, 2, 3].map((i) => {
@@ -573,7 +624,6 @@ class MiniTrapGame {
       nameInput.addEventListener('input', () => {
         this._draftPlayers[idx].name = nameInput.value;
       });
-
       roleSelect.addEventListener('change', () => {
         const val = roleSelect.value;
         if (val === 'human') {
@@ -600,10 +650,7 @@ class MiniTrapGame {
       });
     }
 
-    this.config = {
-      players: nextPlayers,
-    };
-
+    this.config = { players: nextPlayers };
     this.starterIndex = 0;
     this._closeModal(this.el.setupModal);
     this.startNewRound({ rotateStarter: false });
@@ -612,5 +659,5 @@ class MiniTrapGame {
 }
 
 window.addEventListener('DOMContentLoaded', () => {
-  window.__miniTrapGame = new MiniTrapGame();
+  window.__partyToybox = new PartyToyboxHub();
 });
