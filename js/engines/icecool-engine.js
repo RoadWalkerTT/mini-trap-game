@@ -73,6 +73,7 @@ export function createIcecoolState(playerCount = 2) {
     fish,
     moving: false,
     winnerIdx: null,
+    winnerIndices: [],
     lastCollectedCount: 0,
   };
 }
@@ -220,14 +221,17 @@ export function stepIcecoolPhysics(state, dt, activePlayerIdx) {
 
   state.moving = anyMoving;
 
-  // Win check: first to WIN_SCORE OR all fish collected
+  // Win check: first to WIN_SCORE OR all fish collected (supports ties fairly)
   const allCollected = state.fish.every((f) => f.collected);
-  const reachedTarget = state.penguins.find((p) => p.score >= WIN_SCORE);
-  if (reachedTarget) {
-    state.winnerIdx = reachedTarget.playerIdx;
+  const reachedTarget = state.penguins.filter((p) => p.score >= WIN_SCORE);
+  if (reachedTarget.length > 0) {
+    const maxScore = Math.max(...reachedTarget.map((p) => p.score));
+    state.winnerIndices = reachedTarget.filter((p) => p.score === maxScore).map((p) => p.playerIdx);
+    state.winnerIdx = state.winnerIndices[0];
   } else if (allCollected && !anyMoving) {
-    const sorted = [...state.penguins].sort((a, b) => b.score - a.score);
-    state.winnerIdx = sorted[0].playerIdx;
+    const maxScore = Math.max(...state.penguins.map((p) => p.score));
+    state.winnerIndices = state.penguins.filter((p) => p.score === maxScore).map((p) => p.playerIdx);
+    state.winnerIdx = state.winnerIndices[0];
   }
 
   return {
@@ -235,10 +239,11 @@ export function stepIcecoolPhysics(state, dt, activePlayerIdx) {
     collectedFishIds,
     bumpedPlayers,
     winnerIdx: state.winnerIdx,
+    winnerIndices: state.winnerIndices,
   };
 }
 
-function resolveCircleRect(circle, rect) {
+export function resolveCircleRect(circle, rect) {
   const closestX = Math.max(rect.x, Math.min(circle.x, rect.x + rect.w));
   const closestY = Math.max(rect.y, Math.min(circle.y, rect.y + rect.h));
   const dx = circle.x - closestX;
@@ -247,7 +252,32 @@ function resolveCircleRect(circle, rect) {
 
   if (distSq >= PENGUIN_R * PENGUIN_R) return;
 
-  const dist = Math.sqrt(distSq) || 0.001;
+  // Center strictly inside rectangle (e.g. landing directly on top of a wall after a jump):
+  // eject cleanly along the shortest axis so penguin never gets trapped inside a wall!
+  if (distSq === 0) {
+    const distLeft = circle.x - rect.x;
+    const distRight = rect.x + rect.w - circle.x;
+    const distTop = circle.y - rect.y;
+    const distBottom = rect.y + rect.h - circle.y;
+    const minDist = Math.min(distLeft, distRight, distTop, distBottom);
+
+    if (minDist === distLeft) {
+      circle.x = rect.x - PENGUIN_R;
+      circle.vx = -Math.abs(circle.vx) * 0.75;
+    } else if (minDist === distRight) {
+      circle.x = rect.x + rect.w + PENGUIN_R;
+      circle.vx = Math.abs(circle.vx) * 0.75;
+    } else if (minDist === distTop) {
+      circle.y = rect.y - PENGUIN_R;
+      circle.vy = -Math.abs(circle.vy) * 0.75;
+    } else {
+      circle.y = rect.y + rect.h + PENGUIN_R;
+      circle.vy = Math.abs(circle.vy) * 0.75;
+    }
+    return;
+  }
+
+  const dist = Math.sqrt(distSq);
   const nx = dx / dist;
   const ny = dy / dist;
   const overlap = PENGUIN_R - dist;

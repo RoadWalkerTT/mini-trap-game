@@ -160,9 +160,9 @@ export function createPirateController() {
     }
 
     const cx = w / 2;
-    const barrelY = h * 0.57;
-    const barrelW = Math.min(220, w * 0.36);
-    const barrelH = Math.min(230, h * 0.48);
+    const barrelY = h * 0.58;
+    const barrelW = Math.min(236, w * 0.62);
+    const barrelH = Math.min(244, h * 0.50);
 
     // Shadow
     ctx.fillStyle = 'rgba(130, 50, 80, 0.18)';
@@ -208,13 +208,14 @@ export function createPirateController() {
     ctx.lineWidth = 2;
     ctx.stroke();
 
-    // 16 sword slots arranged cleanly in 2 rows x 8 columns (front arc + side hilt angles!)
+    // 16 sword slots arranged in 4 rows x 4 columns (generous touch spacing on mobile & desktop!)
     for (let i = 0; i < PIRATE_SLOT_COUNT; i++) {
-      const row = i < 8 ? 0 : 1;
-      const col = i % 8;
-      const t = (col / 7) * 2 - 1; // -1..+1
-      const sx = cx + t * (barrelW * 0.40);
-      const sy = barrelY - barrelH * 0.14 + row * (barrelH * 0.32) + Math.abs(t) * 6;
+      const row = Math.floor(i / 4);
+      const col = i % 4;
+      const stagger = row % 2 === 0 ? -0.05 : 0.05;
+      const t = (col / 3) * 1.64 - 0.82 + stagger;
+      const sx = cx + t * (barrelW * 0.44);
+      const sy = barrelY - barrelH * 0.24 + row * (barrelH * 0.165) + Math.abs(t) * 5;
       const slot = state.slots[i];
       const isHov = hoveredSlotId === i && slot.occupiedBy === null && interactive;
 
@@ -231,11 +232,10 @@ export function createPirateController() {
       if (slot.occupiedBy !== null) {
         const swordColor = PLAYER_HEX_COLORS[slot.occupiedBy % 4];
         const dir = t < 0 ? -1 : 1;
-        const angle = dir * (0.28 + Math.abs(t) * 0.35);
+        const angle = dir * (0.22 + Math.abs(t) * 0.32);
         ctx.save();
         ctx.translate(sx, sy);
         ctx.rotate(angle);
-        // Hilt sticking outward
         ctx.fillStyle = swordColor;
         ctx.strokeStyle = '#FFFFFF';
         ctx.lineWidth = 1.6;
@@ -243,7 +243,6 @@ export function createPirateController() {
         ctx.roundRect(dir > 0 ? 4 : -42, -4, 38, 8, 4);
         ctx.fill();
         ctx.stroke();
-        // Crossguard
         ctx.beginPath();
         ctx.roundRect(dir > 0 ? 8 : -14, -12, 6, 24, 3);
         ctx.fill();
@@ -406,8 +405,8 @@ export function createCrocDentistController() {
 
     const cx = w / 2;
     const cy = h * 0.56;
-    const mouthW = Math.min(270, w * 0.44);
-    const mouthH = Math.min(145, h * 0.30);
+    const mouthW = Math.min(280, w * 0.76);
+    const mouthH = Math.min(150, h * 0.31);
 
     // Ground shadow
     ctx.fillStyle = 'rgba(16, 140, 96, 0.16)';
@@ -447,7 +446,7 @@ export function createCrocDentistController() {
       const isHov = hoveredTooth === i && !tooth.pressed && interactive;
 
       const toothH = tooth.pressed ? 8 : isHov ? 25 : 22;
-      const toothW = 20;
+      const toothW = Math.min(20, Math.max(13, Math.round(mouthW * 0.072)));
 
       ctx.save();
       ctx.translate(tx, ty);
@@ -875,7 +874,8 @@ export function createSpillBeansController() {
       host = new CanvasStageHost(canvas, {
         onPointerMove: (pos) => {
           if (pos.pointerType === 'touch') return;
-          hoverNormX = interactive ? pointerToNormX(pos) : null;
+          const overCountBtn = hitCountBtn(pos) !== null || pos.y < 58;
+          hoverNormX = interactive && !overCountBtn ? pointerToNormX(pos) : null;
           canvas.style.cursor = interactive ? 'pointer' : 'default';
         },
         onPointerLeave: () => {
@@ -892,6 +892,7 @@ export function createSpillBeansController() {
             emitTelemetry();
             return;
           }
+          if (pos.y < 58) return;
           executeDrop(pointerToNormX(pos), dropCount);
         },
         onUpdate: (dt) => {

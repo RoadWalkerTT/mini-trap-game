@@ -10,7 +10,6 @@ import { CanvasStageHost } from './canvas-base.js';
 import {
   createJengaState,
   evaluateJengaStability,
-  getValidJengaPulls,
   pullJengaBlock,
   chooseJengaAIMove,
   createArkState,
@@ -38,6 +37,7 @@ export function createJengaController() {
   let interactive = true;
   let hoveredBlock = null;
   let blockHitBoxes = [];
+  let renderedBlocks = [];
   let fallingPieces = [];
   let visualSway = 0;
 
@@ -68,9 +68,9 @@ export function createJengaController() {
 
     if (res.collapsed) {
       api.audio.playPuppyFall();
-      // Spawn tumbling wooden blocks for every layer at or above collapseLayer
+      // Spawn tumbling wooden blocks for EVERY layer at or above collapseLayer (including top 2 protected layers!)
       fallingPieces = [];
-      for (const box of blockHitBoxes) {
+      for (const box of renderedBlocks) {
         if (box.level >= res.evaluation.collapseLayer) {
           fallingPieces.push({
             x: box.x,
@@ -99,6 +99,7 @@ export function createJengaController() {
   function draw(ctx, now, w, h) {
     ctx.clearRect(0, 0, w, h);
     blockHitBoxes = [];
+    renderedBlocks = [];
     if (!state) return;
 
     const cx = w / 2;
@@ -154,15 +155,17 @@ export function createJengaController() {
           const liftY = isHov ? -3 : 0;
 
           drawWoodBlock(ctx, bx + 2, y + liftY + 1, slotW - 4, layerH - 2, isHov, !isPullable, true);
+          const box = {
+            level: layer.level,
+            slot: s,
+            x: cx + bx + 2,
+            y: baseY - 6 + y + 1,
+            w: slotW - 4,
+            h: layerH - 2,
+          };
+          renderedBlocks.push(box);
           if (isPullable) {
-            blockHitBoxes.push({
-              level: layer.level,
-              slot: s,
-              x: cx + bx + 2,
-              y: baseY - 6 + y + 1,
-              w: slotW - 4,
-              h: layerH - 2,
-            });
+            blockHitBoxes.push(box);
           }
         }
       } else {
@@ -174,15 +177,17 @@ export function createJengaController() {
           const isHov = hoveredBlock && hoveredBlock.level === layer.level && hoveredBlock.slot === s && interactive;
           const liftY = isHov ? -3 : 0;
           drawWoodBlock(ctx, bx + 2, y + liftY + 1, segW - 4, layerH - 2, isHov, !isPullable, false);
+          const box = {
+            level: layer.level,
+            slot: s,
+            x: cx + bx + 2,
+            y: baseY - 6 + y + 1,
+            w: segW - 4,
+            h: layerH - 2,
+          };
+          renderedBlocks.push(box);
           if (isPullable) {
-            blockHitBoxes.push({
-              level: layer.level,
-              slot: s,
-              x: cx + bx + 2,
-              y: baseY - 6 + y + 1,
-              w: segW - 4,
-              h: layerH - 2,
-            });
+            blockHitBoxes.push(box);
           }
         });
       }
@@ -353,15 +358,24 @@ export function createNoahsArkController() {
 
     if (res.spilled) {
       api.audio.playPuppyFall();
-      spilledParticles = state.placed.map((p) => ({
-        ...p,
-        px: host.width / 2 + p.x * 165,
-        py: host.height * 0.56 - p.stackY * 32,
-        vx: res.physics.spillSide * (110 + Math.random() * 140),
-        vy: -70 - Math.random() * 90,
-        rot: 0,
-        vRot: res.physics.spillSide * (3 + Math.random() * 4),
-      }));
+      const cx = host.width / 2;
+      const pivotY = host.height * 0.77 - 8;
+      const deckHalfW = Math.min(205, host.width * 0.35);
+      const cos = Math.cos(visualTilt);
+      const sin = Math.sin(visualTilt);
+      spilledParticles = state.placed.map((p) => {
+        const lx = p.x * deckHalfW;
+        const ly = -40 - p.size * 0.75 - p.stackY * 34;
+        return {
+          ...p,
+          px: cx + lx * cos - ly * sin,
+          py: pivotY + lx * sin + ly * cos,
+          vx: res.physics.spillSide * (110 + Math.random() * 140),
+          vy: -70 - Math.random() * 90,
+          rot: visualTilt,
+          vRot: res.physics.spillSide * (3 + Math.random() * 4),
+        };
+      });
       api.onLog(`${api.getCurrentPlayer().name} 放上「${cardName}（${cardWeight}kg）」，方舟傾斜翻覆，動物全掉進海裡！`);
       emitTelemetry();
       api.onRoundEnd({ loser: api.getCurrentPlayer(), summary: `共放上 ${state.placed.length} 隻動物` });
@@ -575,8 +589,9 @@ export function createNoahsArkController() {
       host = new CanvasStageHost(canvas, {
         onPointerMove: (pos) => {
           if (pos.pointerType === 'touch') return;
-          hoverNormX = interactive ? pointerToNormX(pos) : null;
-          canvas.style.cursor = interactive ? 'pointer' : 'default';
+          const inPlayArea = pos.y >= 78;
+          hoverNormX = interactive && inPlayArea ? pointerToNormX(pos) : null;
+          canvas.style.cursor = interactive && inPlayArea ? 'pointer' : 'default';
         },
         onPointerLeave: () => {
           hoverNormX = null;
@@ -584,7 +599,7 @@ export function createNoahsArkController() {
         },
         onPointerDown: (pos) => {
           if (pos.pointerType === 'touch') hoverNormX = null;
-          if (!interactive) return;
+          if (!interactive || pos.y < 78) return;
           executePlace(pointerToNormX(pos));
         },
         onUpdate: (dt) => {
@@ -668,15 +683,19 @@ export function createAppleTreeController() {
 
     if (res.collapsed) {
       api.audio.playPuppyFall();
-      fallenItems = socketHitPts
-        .filter((p) => p.item)
-        .map((p) => ({
-          type: p.item.type,
-          x: p.x,
-          y: p.y,
-          vx: res.physics.fallSide * (80 + Math.random() * 140),
-          vy: -50 - Math.random() * 90,
-        }));
+      const ptById = new Map(socketHitPts.map((pt) => [pt.id, pt]));
+      fallenItems = state.sockets
+        .filter((s) => s.item !== null)
+        .map((s) => {
+          const pt = ptById.get(s.id) || { x: host.width / 2, y: host.height * 0.5 };
+          return {
+            type: s.item.type,
+            x: pt.x,
+            y: pt.y,
+            vx: res.physics.fallSide * (80 + Math.random() * 140),
+            vy: -50 - Math.random() * 90,
+          };
+        });
       api.onLog(`${api.getCurrentPlayer().name} 掛上${res.piece.label}，樹幹失衡傾倒，蘋果樹葉撒滿一地！`);
       emitTelemetry();
       api.onRoundEnd({ loser: api.getCurrentPlayer(), summary: `共成功掛上 ${state.placedCount} 個配件` });
@@ -1074,13 +1093,6 @@ export function createRhinoHeroController() {
       ctx.fillText(`本回合屋頂牌：${state.nextCard.label}（${wallLabel}）`, cx, 35);
     }
 
-    // Ground base card
-    ctx.fillStyle = '#CBD5E1';
-    ctx.beginPath();
-    ctx.roundRect(cx - 95, baseY - 6, 190, 14, 7);
-    ctx.fill();
-
-    // Auto-scroll camera gently when tower exceeds 7 floors
     const floorH = 38;
     const roofW = 124;
     const visibleHeight = h * 0.62;
@@ -1091,6 +1103,18 @@ export function createRhinoHeroController() {
     const liveSway = state.collapsed
       ? state.collapseDir * Math.min(1.1, collapseAnim * 1.4)
       : Math.sin(now * 0.0042) * swayAmp;
+
+    // Clipped skyscraper viewport so tall towers (>7F) never overlap header card or bottom buttons
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 62, w, Math.max(120, h - 114));
+    ctx.clip();
+
+    // Ground base card
+    ctx.fillStyle = '#CBD5E1';
+    ctx.beginPath();
+    ctx.roundRect(cx - 95, baseY - 6 + camShiftY, 190, 14, 7);
+    ctx.fill();
 
     ctx.save();
     ctx.translate(cx, baseY - 6 + camShiftY);
@@ -1140,6 +1164,7 @@ export function createRhinoHeroController() {
       }
     }
 
+    ctx.restore();
     ctx.restore();
 
     // Interactive placement buttons (偏左 / 置中 / 偏右) anchored cleanly at bottom

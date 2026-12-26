@@ -365,12 +365,14 @@ class PartyToyboxHub {
     this.el.turnBanner.classList.add('is-switching');
   }
 
-  _handleRoundEnd({ loser = null, winner = null, customTitle = null, customSub = null, summary = '', delayMs = 760 }) {
+  _handleRoundEnd({ loser = null, winner = null, winners: winnersArg = null, customTitle = null, customSub = null, summary = '', delayMs = 760 }) {
     const token = this.roundToken;
     this.phase = 'gameover';
     let winners = [];
 
-    if (winner) {
+    if (Array.isArray(winnersArg) && winnersArg.length > 0) {
+      winners = winnersArg;
+    } else if (winner) {
       winners = [winner];
     } else if (loser) {
       winners = this.config.players.filter((p) => p !== loser);
@@ -382,7 +384,7 @@ class PartyToyboxHub {
 
     const winnerNames = winners.map((w) => w.name).join('、');
     this.el.gameOverBadge.textContent = `${this.activeGame.name} · 結算`;
-    this.el.gameOverTitle.textContent = customTitle || `${loser.name} 觸發失敗！`;
+    this.el.gameOverTitle.textContent = customTitle || `${loser?.name || '玩家'} 觸發失敗！`;
     this.el.gameOverSub.textContent =
       customSub ||
       (winners.length === 1 ? `本局勝出者：${winnerNames}` : `本局倖存勝出：${winnerNames}`);

@@ -32,9 +32,12 @@ import {
 } from '../js/engines/trigger-engines.js';
 
 import {
+  CAMPUS_WALLS,
+  PENGUIN_R,
   createIcecoolState,
   flickPenguin,
   stepIcecoolPhysics,
+  resolveCircleRect,
   chooseIcecoolAIMove,
 } from '../js/engines/icecool-engine.js';
 
@@ -206,4 +209,30 @@ test('ICECOOL: flick moves penguin, high-power flick jumps walls, and collects f
   // AI produces a valid aim vector
   const aim = chooseIcecoolAIMove(state, 1, 'smart', seededRng(4));
   assert.ok(Math.hypot(aim.dx, aim.dy) >= 20);
+});
+
+test('ICECOOL: penguin landing directly inside wall center is cleanly ejected (never stuck)', () => {
+  const wall = CAMPUS_WALLS[0];
+  const penguin = {
+    x: wall.x + wall.w / 2,
+    y: wall.y + wall.h / 2,
+    vx: 100,
+    vy: 50,
+  };
+  resolveCircleRect(penguin, wall);
+  const insideX = penguin.x > wall.x - PENGUIN_R + 0.01 && penguin.x < wall.x + wall.w + PENGUIN_R - 0.01;
+  const insideY = penguin.y > wall.y - PENGUIN_R + 0.01 && penguin.y < wall.y + wall.h + PENGUIN_R - 0.01;
+  assert.equal(insideX && insideY, false, 'Penguin must be ejected completely outside the wall');
+});
+
+test('ICECOOL: tied score after all fish collected returns all tied winnerIndices fairly', () => {
+  const state = createIcecoolState(3);
+  state.fish.forEach((f) => { f.collected = true; });
+  state.penguins[0].score = 3;
+  state.penguins[1].score = 3;
+  state.penguins[2].score = 3;
+  state.moving = true;
+
+  const step = stepIcecoolPhysics(state, 1 / 60, 0);
+  assert.deepEqual(step.winnerIndices, [0, 1, 2]);
 });

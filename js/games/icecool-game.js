@@ -92,13 +92,19 @@ export function createIcecoolController() {
         api.onLog(`${api.getCurrentPlayer().name} 搶到 ${state.lastCollectedCount} 條金魚！`);
       }
 
-      if (step.winnerIdx !== null) {
+      if (step.winnerIndices && step.winnerIndices.length > 0) {
         const players = api.getPlayers();
-        const winner = players[step.winnerIdx];
+        const coWinners = step.winnerIndices.map((idx) => players[idx]).filter(Boolean);
+        const topScore = state.penguins[step.winnerIndices[0]].score;
+        const isTie = coWinners.length > 1;
+        const names = coWinners.map((w) => w.name).join('、');
+
         api.onRoundEnd({
-          winner,
-          customTitle: `${winner.name} 搶魚大賽奪冠！`,
-          customSub: `最終以 ${state.penguins[step.winnerIdx].score} 條金魚稱霸冰酷校園`,
+          winners: coWinners,
+          customTitle: isTie ? `同分平手！並列冠軍！` : `${names} 搶魚大賽奪冠！`,
+          customSub: isTie
+            ? `並列冠軍：${names}（各得 ${topScore} 條金魚）`
+            : `最終以 ${topScore} 條金魚稱霸冰酷校園`,
           summary: state.penguins
             .map((p, idx) => `${players[idx]?.name || `P${idx + 1}`}: ${p.score} 魚`)
             .join(' · '),
@@ -308,6 +314,7 @@ export function createIcecoolController() {
     mount(canvas, callbacks) {
       api = callbacks;
       host = new CanvasStageHost(canvas, {
+        trackPointerGlobally: true,
         onPointerMove: (pos) => {
           if (dragging) {
             dragCur = toCampus(pos);
@@ -317,6 +324,7 @@ export function createIcecoolController() {
             canvas.style.cursor = 'default';
             return;
           }
+          if (pos.x < 0 || pos.y < 0 || pos.x > host.width || pos.y > host.height) return;
           const cp = toCampus(pos);
           const p = state.penguins[activePlayerIdx];
           canvas.style.cursor = p && Math.hypot(cp.x - p.x, cp.y - p.y) <= PENGUIN_R + 24 ? 'grab' : 'default';
@@ -336,7 +344,7 @@ export function createIcecoolController() {
           dragging = false;
           canvas.style.cursor = 'default';
           const p = state.penguins[activePlayerIdx];
-          const cp = dragCur || toCampus(pos);
+          const cp = toCampus(pos);
           dragCur = null;
           if (!p) return;
           const dx = p.x - cp.x;

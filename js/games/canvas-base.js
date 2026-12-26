@@ -50,7 +50,8 @@ export class CanvasStageHost {
     };
 
     if (this.handlers.onPointerMove) {
-      this._on(this.canvas, 'pointermove', (e) => this.handlers.onPointerMove(toLocal(e)));
+      const moveTarget = this.handlers.trackPointerGlobally ? window : this.canvas;
+      this._on(moveTarget, 'pointermove', (e) => this.handlers.onPointerMove(toLocal(e)));
     }
     if (this.handlers.onPointerLeave) {
       this._on(this.canvas, 'pointerleave', () => this.handlers.onPointerLeave());
