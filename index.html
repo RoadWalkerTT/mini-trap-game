@@ -16,6 +16,10 @@
       </div>
 
       <nav class="topbar-actions" aria-label="遊戲控制列">
+        <div class="quick-mode-switch" role="group" aria-label="快速切換對戰模式">
+          <button id="btnQuick2P" class="switch-pill is-active" type="button" aria-pressed="true">雙人對決</button>
+          <button id="btnQuickAI" class="switch-pill" type="button" aria-pressed="false">單人 AI</button>
+        </div>
         <button id="btnSetup" class="toy-btn toy-btn-primary" type="button">新局設定</button>
         <button id="btnRestart" class="toy-btn" type="button">重開本局</button>
         <button id="btnWobble" class="toy-btn" type="button" aria-pressed="true">晃動警示：開</button>
@@ -192,7 +196,7 @@
       <div id="gameOverStats" class="gameover-stats"></div>
       <div class="modal-foot modal-foot-split">
         <button id="btnChangeSetup" class="toy-btn" type="button">更改設定</button>
-        <button id="btnRematch" class="toy-btn toy-btn-primary" type="button">再玩一局！</button>
+        <button id="btnRematch" class="toy-btn toy-btn-primary" type="button">輪換先手再戰！</button>
       </div>
     </div>
   </div>

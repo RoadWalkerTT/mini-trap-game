@@ -21,7 +21,7 @@ const DEFAULT_CONFIG = {
   mode: 'spinner', // 'spinner' | 'free'
   players: [
     { name: '玩家 1', type: 'human', aiLevel: 'smart', color: PLAYER_COLORS[0], wins: 0 },
-    { name: '小狗電腦', type: 'ai', aiLevel: 'smart', color: PLAYER_COLORS[1], wins: 0 },
+    { name: '玩家 2', type: 'human', aiLevel: 'smart', color: PLAYER_COLORS[1], wins: 0 },
   ],
 };
 
@@ -32,6 +32,7 @@ class MiniTrapGame {
     this.wobbleEnabled = true;
 
     this.board = null;
+    this.starterIndex = 0;
     this.turnIndex = 0;
     this.turnCount = 1;
     this.phase = 'spin'; // 'spin' | 'spinning' | 'knock' | 'animating' | 'gameover'
@@ -69,6 +70,8 @@ class MiniTrapGame {
       toast: document.getElementById('toast'),
 
       // Header buttons
+      btnQuick2P: document.getElementById('btnQuick2P'),
+      btnQuickAI: document.getElementById('btnQuickAI'),
       btnSetup: document.getElementById('btnSetup'),
       btnRestart: document.getElementById('btnRestart'),
       btnRules: document.getElementById('btnRules'),
@@ -129,8 +132,16 @@ class MiniTrapGame {
       }
     });
 
+    this.el.btnQuick2P.addEventListener('click', () => {
+      this._applyQuickPreset('2p');
+    });
+
+    this.el.btnQuickAI.addEventListener('click', () => {
+      this._applyQuickPreset('ai');
+    });
+
     this.el.btnRestart.addEventListener('click', () => {
-      this.startNewRound();
+      this.startNewRound({ rotateStarter: false });
       this.showToast('已重新排列 37 塊冰塊！');
     });
 
@@ -170,7 +181,7 @@ class MiniTrapGame {
     // Game over modal
     this.el.btnRematch.addEventListener('click', () => {
       this._closeModal(this.el.gameOverModal);
-      this.startNewRound();
+      this.startNewRound({ rotateStarter: true });
     });
     this.el.btnChangeSetup.addEventListener('click', () => {
       this._closeModal(this.el.gameOverModal);
@@ -205,10 +216,42 @@ class MiniTrapGame {
     modal.hidden = true;
   }
 
-  startNewRound() {
+  _applyQuickPreset(preset) {
+    const mode = this.config.mode;
+    if (preset === '2p') {
+      this.config = {
+        mode,
+        players: [
+          { name: '玩家 1', type: 'human', aiLevel: 'smart', color: PLAYER_COLORS[0], wins: 0 },
+          { name: '玩家 2', type: 'human', aiLevel: 'smart', color: PLAYER_COLORS[1], wins: 0 },
+        ],
+      };
+      this.starterIndex = 0;
+      this.startNewRound({ rotateStarter: false });
+      this.showToast('已切換為「雙人同機對決」！');
+    } else {
+      this.config = {
+        mode,
+        players: [
+          { name: '玩家 1', type: 'human', aiLevel: 'smart', color: PLAYER_COLORS[0], wins: 0 },
+          { name: '小狗電腦', type: 'ai', aiLevel: 'smart', color: PLAYER_COLORS[1], wins: 0 },
+        ],
+      };
+      this.starterIndex = 0;
+      this.startNewRound({ rotateStarter: false });
+      this.showToast('已切換為「單人對戰 AI」！');
+    }
+  }
+
+  startNewRound({ rotateStarter = false } = {}) {
     this.roundToken++;
     this.board = createBoard();
-    this.turnIndex = 0;
+    if (rotateStarter && this.config.players.length > 1) {
+      this.starterIndex = (this.starterIndex + 1) % this.config.players.length;
+    } else if (this.starterIndex >= this.config.players.length) {
+      this.starterIndex = 0;
+    }
+    this.turnIndex = this.starterIndex;
     this.turnCount = 1;
     this.totalKnockedThisRound = 0;
     this.logs = [];
@@ -219,7 +262,7 @@ class MiniTrapGame {
     this.spinner.resetHighlight();
     this._closeModal(this.el.gameOverModal);
 
-    this._addLog('新局開始！共 37 塊冰塊就位，小心別讓小狗掉下去。');
+    this._addLog(`新局開始！由 ${this.currentPlayer.name} 先攻，小心別讓小狗掉下去。`);
     this._beginTurn();
   }
 
@@ -446,10 +489,18 @@ class MiniTrapGame {
 
   _advanceTurn() {
     this.turnIndex = (this.turnIndex + 1) % this.config.players.length;
-    if (this.turnIndex === 0) {
+    if (this.turnIndex === this.starterIndex) {
       this.turnCount++;
     }
+    this._pulseTurnBanner();
     this._beginTurn();
+  }
+
+  _pulseTurnBanner() {
+    this.el.turnBanner.classList.remove('is-switching');
+    // Force reflow to replay turn switch pulse animation
+    void this.el.turnBanner.offsetWidth;
+    this.el.turnBanner.classList.add('is-switching');
   }
 
   _finishRound(loser) {
@@ -509,7 +560,24 @@ class MiniTrapGame {
     this.el.spinnerCard.hidden = isFree;
     this.el.freeModeBadge.hidden = !isFree;
 
-    // Turn banner
+    // Quick preset pill sync
+    const isQuick2P =
+      this.config.players.length === 2 &&
+      this.config.players[0].type === 'human' &&
+      this.config.players[1].type === 'human';
+    const isQuickAI =
+      this.config.players.length === 2 &&
+      this.config.players[0].type === 'human' &&
+      this.config.players[1].type === 'ai';
+
+    this.el.btnQuick2P.classList.toggle('is-active', isQuick2P);
+    this.el.btnQuick2P.setAttribute('aria-pressed', String(isQuick2P));
+    this.el.btnQuickAI.classList.toggle('is-active', isQuickAI);
+    this.el.btnQuickAI.setAttribute('aria-pressed', String(isQuickAI));
+
+    // Turn banner dynamic color accent for instant Pass & Play turn clarity
+    this.el.turnBanner.style.setProperty('--active-player-color', player.color);
+    this.el.turnBanner.style.setProperty('--active-player-glow', `${player.color}44`);
     this.el.turnPlayerDot.style.backgroundColor = player.color;
     this.el.turnTitle.textContent = `${player.name} 的回合${player.type === 'ai' ? '（AI 思考中）' : ''}`;
 
@@ -719,8 +787,9 @@ class MiniTrapGame {
       players: nextPlayers,
     };
 
+    this.starterIndex = 0;
     this._closeModal(this.el.setupModal);
-    this.startNewRound();
+    this.startNewRound({ rotateStarter: false });
     this.showToast(`已套用設定：${nextPlayers.length} 人${selectedMode === 'spinner' ? '經典轉盤' : '自由策略'}模式`);
   }
 }
