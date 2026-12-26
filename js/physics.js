@@ -1,20 +1,34 @@
 /**
- * Mini Trap Game — Hexagonal Structural Physics & Board Engine
+ * Mini Trap Game — 2D Force-Closure Hexagonal Compression Physics Engine
  *
  * Flat-top axial hex grid of radius 3 (37 hexes total: 1 center + 6 + 12 + 18).
- * Models friction-pinch stability, frame-anchor connectivity, cantilever tipping,
- * cascade collapses, and AI move evaluation.
+ *
+ * Physical Model (Static Equilibrium under Lateral Frame Compression):
+ * - Every hexagonal block has 6 side faces at 30°, 90°, 150°, 210°, 270°, 330°.
+ * - A face receives inward compressive reaction if it touches either:
+ *     (a) the rigid outer white frame (neighbor coordinate outside radius 3), OR
+ *     (b) an adjacent standing hexagonal block.
+ * - By 2D static force-closure (convex hull of unit face normals contains the origin),
+ *   a block remains wedged in place if and only if the maximum angular gap between
+ *   consecutive supporting faces is <= 180°.
+ * - Consequently:
+ *     * 0 or 1 support -> falls.
+ *     * 2 adjacent (60°) or 2 non-opposing (120°) supports -> falls.
+ *     * 3 supports all on one side (spanning 120°, gap 240°) -> falls.
+ *     * Isolated outer-edge or corner blocks with no interior/edge pinch -> fall.
+ *     * Any floating island disconnected from the frame -> peels and collapses completely.
+ *     * 2 opposite supports (180° pinch) or 3 balanced supports (120° tripod) -> holds!
  */
 
 export const BOARD_RADIUS = 3;
 
 export const HEX_DIRECTIONS = [
-  { q: 1, r: 0 },   // 30 deg (down-right)
-  { q: 0, r: 1 },   // 90 deg (down)
-  { q: -1, r: 1 },  // 150 deg (down-left)
-  { q: -1, r: 0 },  // 210 deg (up-left)
-  { q: 0, r: -1 },  // 270 deg (up)
-  { q: 1, r: -1 },  // 330 deg (up-right)
+  { q: 1, r: 0, angle: 30 },    // down-right
+  { q: 0, r: 1, angle: 90 },    // down
+  { q: -1, r: 1, angle: 150 },  // down-left
+  { q: -1, r: 0, angle: 210 },  // up-left
+  { q: 0, r: -1, angle: 270 },  // up
+  { q: 1, r: -1, angle: 330 },  // up-right
 ];
 
 const SQRT3 = Math.sqrt(3);
@@ -47,20 +61,10 @@ export function hexToPlane(q, r) {
 }
 
 /**
- * Polar angle in degrees [0, 360) of a hex relative to center (0,0).
- */
-export function hexAngleDeg(q, r) {
-  const { x, y } = hexToPlane(q, r);
-  const deg = (Math.atan2(y, x) * 180) / Math.PI;
-  return (deg + 360) % 360;
-}
-
-/**
  * Compute maximum angular gap (in degrees) between sorted angles on a 360° circle.
  */
 export function maxAngularGap(anglesDeg) {
-  if (anglesDeg.length === 0) return 360;
-  if (anglesDeg.length === 1) return 360;
+  if (anglesDeg.length < 2) return 360;
   const sorted = [...anglesDeg].sort((a, b) => a - b);
   let maxGap = 0;
   for (let i = 0; i < sorted.length; i++) {
@@ -74,8 +78,7 @@ export function maxAngularGap(anglesDeg) {
 
 /**
  * Generate the 37-hex board with balanced pink/white distribution.
- * Center (0,0) is always 'white' to match the classic tabletop look.
- * Remaining 36 blocks: 18 pink + 18 white, shuffled cleanly with optional seed.
+ * Center (0,0) is always 'white'; remaining 36 blocks are 18 pink + 18 white.
  */
 export function createBoard(rng = Math.random) {
   const hexes = new Map();
@@ -107,12 +110,7 @@ export function createBoard(rng = Math.random) {
     }
   }
 
-  // Assign 18 pink and 18 white across the 36 non-center hexes.
-  // Use a mildly balanced shuffle so pink & white feel well-mixed like the box art.
-  const colors = [
-    ...Array(18).fill('pink'),
-    ...Array(18).fill('white'),
-  ];
+  const colors = [...Array(18).fill('pink'), ...Array(18).fill('white')];
   for (let i = colors.length - 1; i > 0; i--) {
     const j = Math.floor(rng() * (i + 1));
     [colors[i], colors[j]] = [colors[j], colors[i]];
@@ -126,7 +124,7 @@ export function createBoard(rng = Math.random) {
 }
 
 /**
- * Clone a board Map deeply enough for simulation / AI lookahead.
+ * Clone a board Map for non-mutating lookahead and AI simulation.
  */
 export function cloneBoard(board) {
   const copy = new Map();
@@ -137,7 +135,7 @@ export function cloneBoard(board) {
 }
 
 /**
- * Return standing neighbor cells for a given cell.
+ * Return standing neighbor cells for a given cell (excluding rigid frame walls).
  */
 export function getStandingNeighbors(board, q, r) {
   const result = [];
@@ -151,107 +149,53 @@ export function getStandingNeighbors(board, q, r) {
 }
 
 /**
- * Find connected components among all standing blocks.
+ * Return all supporting face angles (0..330°) for a block, counting both
+ * rigid white frame walls (outside radius 3) and adjacent standing blocks.
  */
-function getConnectedComponents(board) {
-  const visited = new Set();
-  const components = [];
-
-  for (const cell of board.values()) {
-    if (!cell.standing || visited.has(cell.key)) continue;
-    const comp = [];
-    const queue = [cell];
-    visited.add(cell.key);
-    while (queue.length > 0) {
-      const curr = queue.shift();
-      comp.push(curr);
-      for (const nb of getStandingNeighbors(board, curr.q, curr.r)) {
-        if (!visited.has(nb.key)) {
-          visited.add(nb.key);
-          queue.push(nb);
-        }
+export function getSupportAngles(board, q, r) {
+  const angles = [];
+  for (const dir of HEX_DIRECTIONS) {
+    const nq = q + dir.q;
+    const nr = r + dir.r;
+    if (hexRing(nq, nr) > BOARD_RADIUS) {
+      angles.push(dir.angle);
+    } else {
+      const nb = board.get(hexKey(nq, nr));
+      if (nb && nb.standing) {
+        angles.push(dir.angle);
       }
     }
-    components.push(comp);
   }
-
-  return components;
+  return angles;
 }
 
 /**
- * Evaluate one wave of unstable blocks that must fall under current board state.
- * Rules:
- * 1. Any non-outer block with < 2 standing neighbors loses friction pinch -> falls.
- * 2. Center block (holding the puppy) falls if its Ring-1 neighbors are < 2 OR
- *    all lie on one side (max angular gap > 240.1 deg, e.g. 2 adjacent neighbors 60° apart).
- * 3. Any connected component with 0 outer-ring frame anchors -> entire island falls.
- * 4. The component holding center (0,0) must have >= 2 outer-ring anchors spanning
- *    across the center (max angular gap <= 255.1 deg); otherwise the puppy's weight
- *    cantilevers and tips the center block!
+ * Check if a single standing block satisfies 2D compressive force-closure.
+ * A block is pinched in equilibrium iff maxAngularGap(supportAngles) <= 180°.
+ */
+export function isBlockInEquilibrium(board, cell) {
+  const angles = getSupportAngles(board, cell.q, cell.r);
+  return maxAngularGap(angles) <= 180.1;
+}
+
+/**
+ * Identify all currently standing blocks that violate static force-closure
+ * in the current wave.
  */
 function findUnstableBlocks(board) {
-  const unstable = new Set();
-
-  // Rule 1 & 2: Local friction & center weight balance
+  const unstable = [];
   for (const cell of board.values()) {
     if (!cell.standing) continue;
-    const neighbors = getStandingNeighbors(board, cell.q, cell.r);
-
-    if (cell.isCenter) {
-      if (neighbors.length < 2) {
-        unstable.add(cell.key);
-      } else {
-        const angles = neighbors.map((nb) => hexAngleDeg(nb.q, nb.r));
-        if (maxAngularGap(angles) > 240.1) {
-          unstable.add(cell.key);
-        }
-      }
-    } else if (!cell.isOuter) {
-      if (neighbors.length < 2) {
-        unstable.add(cell.key);
-      }
+    if (!isBlockInEquilibrium(board, cell)) {
+      unstable.push(cell.key);
     }
   }
-
-  // Rule 3 & 4: Frame connectivity & cantilever leverage for center
-  const components = getConnectedComponents(board);
-  for (const comp of components) {
-    const outerAnchors = comp.filter((c) => c.isOuter);
-    if (outerAnchors.length === 0) {
-      for (const c of comp) {
-        unstable.add(c.key);
-      }
-      continue;
-    }
-
-    const centerCell = comp.find((c) => c.isCenter);
-    if (centerCell) {
-      if (outerAnchors.length < 2) {
-        unstable.add(centerCell.key);
-      } else {
-        const anchorAngles = outerAnchors.map((a) => hexAngleDeg(a.q, a.r));
-        if (maxAngularGap(anchorAngles) > 255.1) {
-          unstable.add(centerCell.key);
-        }
-      }
-    }
-  }
-
   return unstable;
 }
 
 /**
- * Knock out a specific block (cannot knock center directly unless allowCenter is true)
- * and resolve all cascading structural collapses wave by wave.
- *
- * Returns {
- *   ok: boolean,
- *   reason?: string,
- *   knockedKey: string,
- *   waves: string[][],     // wave[0] = [knockedKey], wave[1..] = cascading collapses
- *   allFallen: string[],
- *   puppyFell: boolean,
- * }
+ * Knock out a specific block (center is protected by default since the puppy stands on it)
+ * and resolve all cascading collapses wave by wave until static equilibrium is restored.
  */
 export function knockBlock(board, key, { allowCenter = false } = {}) {
   const target = board.get(key);
@@ -269,10 +213,10 @@ export function knockBlock(board, key, { allowCenter = false } = {}) {
   const waves = [[key]];
   const allFallen = [key];
 
-  // Iteratively settle cascading collapses
+  // Iteratively drop all blocks that lost opposing compressive equilibrium
   for (let guard = 0; guard < 40; guard++) {
     const unstable = findUnstableBlocks(board);
-    if (unstable.size === 0) break;
+    if (unstable.length === 0) break;
 
     const wave = [];
     for (const uKey of unstable) {
@@ -309,8 +253,6 @@ export function simulateKnock(board, key) {
 
 /**
  * Return all valid knockable keys for a given required color ('pink' | 'white' | 'any').
- * If a specific color is requested but none remain standing (excluding center),
- * falls back automatically to 'any' with fallbackUsed = true so gameplay never softlocks.
  */
 export function getValidMoves(board, requiredColor = 'any') {
   const allKnockable = [];
@@ -337,7 +279,6 @@ export function getValidMoves(board, requiredColor = 'any') {
     };
   }
 
-  // Automatic no-softlock fallback
   return {
     keys: allKnockable.map((c) => c.key),
     effectiveColor: 'any',
@@ -346,69 +287,72 @@ export function getValidMoves(board, requiredColor = 'any') {
 }
 
 /**
- * Compute overall structural stability (0..100) for the center block holding the puppy,
- * plus per-block stress levels (0..1) for subtle visual feedback.
+ * Analyze structural stability (0..100) and per-block mechanical stress (0..1)
+ * directly from 2D force-closure margins and load-bearing criticality.
  */
 export function analyzeBoardStability(board) {
   const center = board.get(hexKey(0, 0));
+  const standingCells = [...board.values()].filter((c) => c.standing);
+
   if (!center || !center.standing) {
     return {
       stability: 0,
       status: 'collapsed',
       centerNeighbors: 0,
-      anchorCount: 0,
-      standingCount: [...board.values()].filter((c) => c.standing).length,
+      safeMoveCount: 0,
+      lethalMoveCount: 0,
+      standingCount: standingCells.length,
       blockStress: new Map(),
     };
   }
 
-  const standingCells = [...board.values()].filter((c) => c.standing);
   const centerNbs = getStandingNeighbors(board, 0, 0);
-  const centerAngles = centerNbs.map((nb) => hexAngleDeg(nb.q, nb.r));
-  const centerGap = maxAngularGap(centerAngles);
+  const knockable = standingCells.filter((c) => !c.isCenter);
 
-  // Connected component containing center
-  const components = getConnectedComponents(board);
-  const centerComp = components.find((comp) => comp.some((c) => c.isCenter)) || [];
-  const anchors = centerComp.filter((c) => c.isOuter);
-  const anchorAngles = anchors.map((a) => hexAngleDeg(a.q, a.r));
-  const anchorGap = maxAngularGap(anchorAngles);
+  let safeMoveCount = 0;
+  let lethalMoveCount = 0;
+  for (const cell of knockable) {
+    const sim = simulateKnock(board, cell.key);
+    if (sim.puppyFell) lethalMoveCount++;
+    else safeMoveCount++;
+  }
 
-  // Scoring components (0..1 each)
-  const nbScore = Math.min(1, centerNbs.length / 6);
-  const nbBalance = Math.max(0, Math.min(1, (250 - centerGap) / 190));
-  const anchorScore = Math.min(1, anchors.length / 10);
-  const anchorBalance = Math.max(0, Math.min(1, (265 - anchorGap) / 245));
-  const densityScore = Math.min(1, (standingCells.length - 1) / 36);
+  const safeRatio = knockable.length > 0 ? safeMoveCount / knockable.length : 0;
+  const centerPinchAxes = countOpposingPairs(getSupportAngles(board, 0, 0));
+  const centerRedundancy = Math.min(1, (centerNbs.length / 6) * 0.65 + (centerPinchAxes / 3) * 0.35);
+  const densityScore = Math.min(1, knockable.length / 36);
 
-  let raw = (
-    nbScore * 0.30 +
-    nbBalance * 0.25 +
-    anchorScore * 0.15 +
-    anchorBalance * 0.15 +
-    densityScore * 0.15
-  ) * 100;
+  let raw = (safeRatio * 0.55 + centerRedundancy * 0.30 + densityScore * 0.15) * 100;
 
-  // Penalize critically when only 2 center neighbors remain or <= 3 outer anchors
-  if (centerNbs.length <= 2) raw = Math.min(raw, 32);
-  if (anchors.length <= 3) raw = Math.min(raw, 28);
-  if (centerGap >= 235) raw = Math.min(raw, 24);
+  if (safeMoveCount === 0) raw = 5;
+  else if (safeMoveCount <= 2) raw = Math.min(raw, 22);
+  else if (safeMoveCount <= 5) raw = Math.min(raw, 38);
+  else if (lethalMoveCount >= 3) raw = Math.min(raw, 62);
 
   const stability = Math.max(5, Math.min(100, Math.round(raw)));
   let status = 'safe';
   if (stability <= 35) status = 'danger';
   else if (stability <= 68) status = 'warning';
 
-  // Per-block stress (0..1)
+  // Per-block mechanical stress based on force-closure redundancy (does not spoil exact lethal moves)
   const blockStress = new Map();
   for (const cell of standingCells) {
-    const nbs = getStandingNeighbors(board, cell.q, cell.r).length;
+    const angles = getSupportAngles(board, cell.q, cell.r);
+    const gap = maxAngularGap(angles);
+    const opposingPairs = countOpposingPairs(angles);
+
     if (cell.isCenter) {
       blockStress.set(cell.key, (100 - stability) / 100);
-    } else if (cell.isOuter) {
-      blockStress.set(cell.key, nbs <= 1 ? 0.55 : nbs === 2 ? 0.2 : 0);
+    } else if (angles.length <= 2 || (gap >= 179.9 && opposingPairs <= 1 && angles.length <= 3)) {
+      // Single-axis tightrope pinch with zero redundancy
+      blockStress.set(cell.key, 0.85);
+    } else if (angles.length === 3) {
+      // 3-way tripod arch (stable, zero extra margin)
+      blockStress.set(cell.key, 0.62);
+    } else if (angles.length === 4) {
+      blockStress.set(cell.key, 0.25);
     } else {
-      blockStress.set(cell.key, nbs <= 2 ? 0.85 : nbs === 3 ? 0.38 : 0.08);
+      blockStress.set(cell.key, 0);
     }
   }
 
@@ -416,17 +360,24 @@ export function analyzeBoardStability(board) {
     stability,
     status,
     centerNeighbors: centerNbs.length,
-    anchorCount: anchors.length,
+    safeMoveCount,
+    lethalMoveCount,
     standingCount: standingCells.length,
     blockStress,
   };
 }
 
+function countOpposingPairs(angles) {
+  const set = new Set(angles);
+  let pairs = 0;
+  if (set.has(30) && set.has(210)) pairs++;
+  if (set.has(90) && set.has(270)) pairs++;
+  if (set.has(150) && set.has(330)) pairs++;
+  return pairs;
+}
+
 /**
- * Choose a move for an AI player.
- * - 'smart': avoids lethal moves, prefers moves that keep itself safe while
- *   making the board tighter for the next player (small controlled collapses, outer/mid erosion).
- * - 'casual': avoids obvious lethal moves 75% of the time, otherwise picks playfully.
+ * Choose a move for an AI player using live force-closure simulation.
  */
 export function chooseAIMove(board, requiredColor = 'any', difficulty = 'smart', rng = Math.random) {
   const { keys } = getValidMoves(board, requiredColor);
@@ -434,36 +385,30 @@ export function chooseAIMove(board, requiredColor = 'any', difficulty = 'smart',
 
   const evaluated = keys.map((key) => {
     const sim = simulateKnock(board, key);
-    const cell = board.get(key);
-    let score = 0;
-
     if (sim.puppyFell) {
-      score = -10000;
-    } else {
-      // Safe move!
-      const afterBoard = cloneBoard(board);
-      knockBlock(afterBoard, key);
-      const { stability } = analyzeBoardStability(afterBoard);
-
-      // Smart AI prefers safe moves that gradually tighten tension without triggering huge uncontrolled drops
-      const cascadePenalty = (sim.allFallen.length - 1) * 4;
-      const ringBonus = cell.isOuter ? 10 : cell.ring === 2 ? 6 : 2;
-      // Slight preference to lower stability moderately (putting pressure on next player)
-      const pressureBonus = (100 - stability) * 0.25;
-      score = 100 + ringBonus + pressureBonus - cascadePenalty + rng() * 8;
+      return { key, score: -10000, lethal: true };
     }
 
-    return { key, score, lethal: sim.puppyFell };
+    const afterBoard = cloneBoard(board);
+    knockBlock(afterBoard, key);
+    const afterStats = analyzeBoardStability(afterBoard);
+
+    // Smart AI prefers safe moves that squeeze the opponent's remaining safe moves
+    // while avoiding accidentally leaving itself trapped on the next cycle.
+    const trapBonus = afterStats.safeMoveCount === 0 ? 500 : 0;
+    const cascadeBonus = Math.min(sim.allFallen.length - 1, 4) * 3;
+    const tensionBonus = (100 - afterStats.stability) * 0.2;
+    const score = 100 + trapBonus + cascadeBonus + tensionBonus + rng() * 10;
+
+    return { key, score, lethal: false };
   });
 
   const safeMoves = evaluated.filter((m) => !m.lethal);
   if (safeMoves.length === 0) {
-    // All moves are lethal — pick randomly
     return evaluated[Math.floor(rng() * evaluated.length)].key;
   }
 
   if (difficulty === 'casual') {
-    // Casual AI picks any safe move randomly (fun for kids & family)
     return safeMoves[Math.floor(rng() * safeMoves.length)].key;
   }
 

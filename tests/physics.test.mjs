@@ -11,6 +11,7 @@ import {
   analyzeBoardStability,
   chooseAIMove,
   maxAngularGap,
+  isBlockInEquilibrium,
 } from '../js/physics.js';
 
 function seededRng(seed = 42) {
@@ -56,9 +57,39 @@ test('center block cannot be knocked directly by default', () => {
   assert.equal(board.get(hexKey(0, 0)).standing, true);
 });
 
-test('single straight opposite bridge holds the puppy until broken', () => {
+test('isolated outer-edge block and isolated corner block both fall (no magical wall glue)', () => {
+  const board = createBoard(seededRng(3));
+  // Leave only a single outer-edge block (2,1) and one extra dummy block far away to knock
+  for (const cell of board.values()) {
+    cell.standing = cell.key === hexKey(2, 1) || cell.key === hexKey(-3, 0) || cell.key === hexKey(3, -3);
+  }
+
+  assert.equal(isBlockInEquilibrium(board, board.get(hexKey(2, 1))), false);
+  assert.equal(isBlockInEquilibrium(board, board.get(hexKey(3, -3))), false);
+
+  const res = knockBlock(board, hexKey(-3, 0));
+  assert.equal(res.ok, true);
+  assert.equal(board.get(hexKey(2, 1)).standing, false);
+  assert.equal(board.get(hexKey(3, -3)).standing, false);
+});
+
+test('inner block with 2 adjacent (60 deg) or 2 non-opposite (120 deg) neighbors falls', () => {
+  const board = createBoard(seededRng(15));
+  // Clear everything except center + 2 adjacent neighbors (1,0) & (0,1)
+  for (const cell of board.values()) {
+    cell.standing = [hexKey(0, 0), hexKey(1, 0), hexKey(0, 1)].includes(cell.key);
+  }
+  assert.equal(isBlockInEquilibrium(board, board.get(hexKey(0, 0))), false);
+
+  // Also check 2 neighbors 120 deg apart: (1,0) at 30° and (-1,1) at 150° -> gap 240° -> unstable!
+  for (const cell of board.values()) {
+    cell.standing = [hexKey(0, 0), hexKey(1, 0), hexKey(-1, 1)].includes(cell.key);
+  }
+  assert.equal(isBlockInEquilibrium(board, board.get(hexKey(0, 0))), false);
+});
+
+test('straight 180-degree opposite bridge holds until any single link is knocked', () => {
   const board = createBoard(seededRng(7));
-  // Keep ONLY a horizontal-ish straight bridge: (-3,0), (-2,0), (-1,0), (0,0), (1,0), (2,0), (3,0)
   const bridge = new Set([
     hexKey(-3, 0),
     hexKey(-2, 0),
@@ -73,112 +104,99 @@ test('single straight opposite bridge holds the puppy until broken', () => {
     cell.standing = bridge.has(cell.key);
   }
 
-  const before = analyzeBoardStability(board);
-  assert.equal(before.status, 'danger');
-  assert.equal(before.centerNeighbors, 2);
-  assert.equal(before.anchorCount, 2);
+  // Every single block in the bridge must be in static force-closure
+  for (const k of bridge) {
+    assert.equal(isBlockInEquilibrium(board, board.get(k)), true, `Bridge block ${k} should be stable`);
+  }
 
-  // Knocking any inner link of the bridge MUST drop the puppy and collapse inner bridge blocks
-  const sim = simulateKnock(board, hexKey(-1, 0));
+  const stats = analyzeBoardStability(board);
+  assert.equal(stats.status, 'danger');
+  assert.equal(stats.safeMoveCount, 0);
+
+  // Knocking any block (even an outer anchor like (-3,0)) collapses the entire bridge + puppy!
+  const sim = simulateKnock(board, hexKey(-3, 0));
   assert.equal(sim.ok, true);
   assert.equal(sim.puppyFell, true);
-  assert.ok(sim.allFallen.includes(hexKey(0, 0)));
-  assert.ok(sim.allFallen.includes(hexKey(-2, 0)));
-  assert.ok(sim.allFallen.includes(hexKey(1, 0)));
-  assert.ok(sim.allFallen.includes(hexKey(2, 0)));
+  assert.equal(sim.allFallen.length, 7);
 });
 
-test('cantilever on one side tips the center block and drops the puppy', () => {
-  const board = createBoard(seededRng(9));
-  // Leave only blocks on the +q / +r side: center (0,0) + adjacent (1,0), (0,1) + supporting wedge
-  // Knocking the opposite side off should tip center when only 2 adjacent (60° apart) neighbors remain
-  const keep = new Set([
+test('3-way 120-degree Y-arch holds center in equilibrium and collapses when any arm breaks', () => {
+  const board = createBoard(seededRng(11));
+  const yArch = new Set([
     hexKey(0, 0),
-    hexKey(1, 0),
-    hexKey(0, 1),
-    hexKey(2, 0),
-    hexKey(1, 1),
-    hexKey(0, 2),
-    hexKey(3, 0),
-    hexKey(2, 1),
-    hexKey(1, 2),
-    hexKey(0, 3),
-    hexKey(-1, 0), // last counter-balance block
-    hexKey(-2, 0),
-    hexKey(-3, 0),
+    hexKey(1, 0), hexKey(2, 0), hexKey(3, 0),       // 30° arm
+    hexKey(-1, 1), hexKey(-2, 2), hexKey(-3, 3),    // 150° arm
+    hexKey(0, -1), hexKey(0, -2), hexKey(0, -3),    // 270° arm
   ]);
+
   for (const cell of board.values()) {
-    cell.standing = keep.has(cell.key);
+    cell.standing = yArch.has(cell.key);
   }
 
-  // Still standing with (-1,0) bracing
-  assert.equal(board.get(hexKey(0, 0)).standing, true);
+  for (const k of yArch) {
+    assert.equal(isBlockInEquilibrium(board, board.get(k)), true, `Y-arch block ${k} should be stable`);
+  }
 
-  // Knock (-1,0) -> center only has (1,0) and (0,1) at 60° apart -> tips and falls!
-  const res = knockBlock(board, hexKey(-1, 0));
+  // Break one arm -> remaining 2 arms are 120° apart (gap 240°) -> entire Y-arch collapses!
+  const res = knockBlock(board, hexKey(1, 0));
+  assert.equal(res.ok, true);
+  assert.equal(res.puppyFell, true);
+  assert.equal(res.allFallen.length, 10);
+});
+
+test('one-sided shelf (3 adjacent neighbors on same half, gap 240 deg) tips the puppy', () => {
+  const board = createBoard(seededRng(9));
+  // Keep right half (q >= 0), including full vertical spine (0,-3)..(0,3)
+  for (const cell of board.values()) {
+    cell.standing = cell.q >= 0;
+  }
+  // Vertical spine pinches (0,0) at 90° and 270° -> stable
+  assert.equal(isBlockInEquilibrium(board, board.get(hexKey(0, 0))), true);
+
+  // Knock (0,1) -> (0,0) only has neighbors at 270°, 330°, 30° (gap 240°) -> puppy falls!
+  const res = knockBlock(board, hexKey(0, 1));
   assert.equal(res.ok, true);
   assert.equal(res.puppyFell, true);
 });
 
-test('disconnected inner island falls immediately', () => {
+test('floating inner cluster with zero frame contact collapses completely', () => {
   const board = createBoard(seededRng(21));
-  // Clear entire outer ring except 2 anchors, then knock the last 2 anchors
+  // Keep only center + Ring 1 (7 blocks) + 1 sacrificial block (2,0)
   for (const cell of board.values()) {
-    if (cell.isOuter && cell.key !== hexKey(3, 0) && cell.key !== hexKey(-3, 0)) {
-      cell.standing = false;
-    }
+    cell.standing = cell.ring <= 1 || cell.key === hexKey(2, 0);
   }
-  // Knock (3,0) -> only 1 outer anchor left -> center cantilevers
-  const res = knockBlock(board, hexKey(3, 0));
+
+  const res = knockBlock(board, hexKey(2, 0));
   assert.equal(res.ok, true);
   assert.equal(res.puppyFell, true);
-});
-
-test('getValidMoves automatically falls back to any color when required color is exhausted', () => {
-  const board = createBoard(seededRng(5));
-  // Force all remaining non-center blocks to be white
-  for (const cell of board.values()) {
-    if (!cell.isCenter) cell.color = 'white';
-  }
-
-  const moves = getValidMoves(board, 'pink');
-  assert.equal(moves.fallbackUsed, true);
-  assert.equal(moves.effectiveColor, 'any');
-  assert.equal(moves.keys.length, 36);
+  assert.equal(res.allFallen.length, 8);
 });
 
 test('chooseAIMove avoids lethal moves when safe moves exist', () => {
   const board = createBoard(seededRng(99));
-  // Keep a bridge PLUS one extra expendable outer block (0,3)
+  // Straight horizontal bridge + full bottom-right outer edge (3,0)-(2,1)-(1,2)-(0,3)
+  // Knocking (1,2) drops (2,1) & (0,3) along the edge but keeps the horizontal bridge & puppy alive!
   const keep = new Set([
-    hexKey(-3, 0),
-    hexKey(-2, 0),
-    hexKey(-1, 0),
-    hexKey(0, 0),
-    hexKey(1, 0),
-    hexKey(2, 0),
-    hexKey(3, 0),
-    hexKey(0, 3), // expendable outer block!
+    hexKey(-3, 0), hexKey(-2, 0), hexKey(-1, 0), hexKey(0, 0), hexKey(1, 0), hexKey(2, 0), hexKey(3, 0),
+    hexKey(2, 1), hexKey(1, 2), hexKey(0, 3),
   ]);
   for (const cell of board.values()) {
     cell.standing = keep.has(cell.key);
-    if (!cell.isCenter) cell.color = 'pink';
   }
 
-  const chosen = chooseAIMove(board, 'pink', 'smart', seededRng(11));
-  assert.equal(chosen, hexKey(0, 3));
+  const chosen = chooseAIMove(board, 'any', 'smart', seededRng(11));
+  assert.ok([hexKey(2, 1), hexKey(1, 2), hexKey(0, 3)].includes(chosen));
 });
 
-test('full random-play game always terminates with puppy falling (zero deadlocks)', () => {
-  for (let trial = 0; trial < 20; trial++) {
-    const rng = seededRng(1000 + trial);
+test('full random-play games always terminate with puppy falling (zero deadlocks)', () => {
+  for (let trial = 0; trial < 30; trial++) {
+    const rng = seededRng(2000 + trial);
     const board = createBoard(rng);
     let puppyFell = false;
     let steps = 0;
 
     while (!puppyFell && steps < 40) {
-      const color = steps % 2 === 0 ? 'pink' : 'white';
-      const { keys } = getValidMoves(board, color);
+      const { keys } = getValidMoves(board, 'any');
       assert.ok(keys.length > 0, 'Must always have valid moves while puppy stands');
       const pick = keys[Math.floor(rng() * keys.length)];
       const res = knockBlock(board, pick);
