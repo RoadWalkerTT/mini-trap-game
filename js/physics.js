@@ -11,13 +11,6 @@
  * - By 2D static force-closure (convex hull of unit face normals contains the origin),
  *   a block remains wedged in place if and only if the maximum angular gap between
  *   consecutive supporting faces is <= 180°.
- * - Consequently:
- *     * 0 or 1 support -> falls.
- *     * 2 adjacent (60°) or 2 non-opposing (120°) supports -> falls.
- *     * 3 supports all on one side (spanning 120°, gap 240°) -> falls.
- *     * Isolated outer-edge or corner blocks with no interior/edge pinch -> fall.
- *     * Any floating island disconnected from the frame -> peels and collapses completely.
- *     * 2 opposite supports (180° pinch) or 3 balanced supports (120° tripod) -> holds!
  */
 
 export const BOARD_RADIUS = 3;
@@ -40,14 +33,6 @@ export function hexKey(q, r) {
 export function hexRing(q, r) {
   const s = -q - r;
   return Math.max(Math.abs(q), Math.abs(r), Math.abs(s));
-}
-
-export function isOuterRing(q, r) {
-  return hexRing(q, r) === BOARD_RADIUS;
-}
-
-export function isCenter(q, r) {
-  return q === 0 && r === 0;
 }
 
 /**
@@ -213,7 +198,6 @@ export function knockBlock(board, key, { allowCenter = false } = {}) {
   const waves = [[key]];
   const allFallen = [key];
 
-  // Iteratively drop all blocks that lost opposing compressive equilibrium
   for (let guard = 0; guard < 40; guard++) {
     const unstable = findUnstableBlocks(board);
     if (unstable.length === 0) break;
@@ -252,45 +236,37 @@ export function simulateKnock(board, key) {
 }
 
 /**
- * Return all valid knockable keys for a given required color ('pink' | 'white' | 'any').
+ * Return all valid knockable keys (all standing non-center blocks).
  */
-export function getValidMoves(board, requiredColor = 'any') {
-  const allKnockable = [];
+export function getValidMoves(board) {
+  const keys = [];
   for (const cell of board.values()) {
     if (cell.standing && !cell.isCenter) {
-      allKnockable.push(cell);
+      keys.push(cell.key);
     }
   }
+  return keys;
+}
 
-  if (requiredColor === 'any') {
-    return {
-      keys: allKnockable.map((c) => c.key),
-      effectiveColor: 'any',
-      fallbackUsed: false,
-    };
+/**
+ * Fast short-circuit check: returns true as soon as any single safe non-lethal move exists.
+ */
+export function hasAnySafeMove(board) {
+  for (const cell of board.values()) {
+    if (cell.standing && !cell.isCenter) {
+      if (!simulateKnock(board, cell.key).puppyFell) {
+        return true;
+      }
+    }
   }
-
-  const matching = allKnockable.filter((c) => c.color === requiredColor);
-  if (matching.length > 0) {
-    return {
-      keys: matching.map((c) => c.key),
-      effectiveColor: requiredColor,
-      fallbackUsed: false,
-    };
-  }
-
-  return {
-    keys: allKnockable.map((c) => c.key),
-    effectiveColor: 'any',
-    fallbackUsed: allKnockable.length > 0,
-  };
+  return false;
 }
 
 /**
  * Analyze structural stability (0..100) and per-block mechanical stress (0..1)
  * directly from 2D force-closure margins and load-bearing criticality.
  */
-export function analyzeBoardStability(board) {
+export function analyzeBoardStability(board, { includeStress = true } = {}) {
   const center = board.get(hexKey(0, 0));
   const standingCells = [...board.values()].filter((c) => c.standing);
 
@@ -312,8 +288,7 @@ export function analyzeBoardStability(board) {
   let safeMoveCount = 0;
   let lethalMoveCount = 0;
   for (const cell of knockable) {
-    const sim = simulateKnock(board, cell.key);
-    if (sim.puppyFell) lethalMoveCount++;
+    if (simulateKnock(board, cell.key).puppyFell) lethalMoveCount++;
     else safeMoveCount++;
   }
 
@@ -334,25 +309,24 @@ export function analyzeBoardStability(board) {
   if (stability <= 35) status = 'danger';
   else if (stability <= 68) status = 'warning';
 
-  // Per-block mechanical stress based on force-closure redundancy (does not spoil exact lethal moves)
   const blockStress = new Map();
-  for (const cell of standingCells) {
-    const angles = getSupportAngles(board, cell.q, cell.r);
-    const gap = maxAngularGap(angles);
-    const opposingPairs = countOpposingPairs(angles);
+  if (includeStress) {
+    for (const cell of standingCells) {
+      const angles = getSupportAngles(board, cell.q, cell.r);
+      const gap = maxAngularGap(angles);
+      const opposingPairs = countOpposingPairs(angles);
 
-    if (cell.isCenter) {
-      blockStress.set(cell.key, (100 - stability) / 100);
-    } else if (angles.length <= 2 || (gap >= 179.9 && opposingPairs <= 1 && angles.length <= 3)) {
-      // Single-axis tightrope pinch with zero redundancy
-      blockStress.set(cell.key, 0.85);
-    } else if (angles.length === 3) {
-      // 3-way tripod arch (stable, zero extra margin)
-      blockStress.set(cell.key, 0.62);
-    } else if (angles.length === 4) {
-      blockStress.set(cell.key, 0.25);
-    } else {
-      blockStress.set(cell.key, 0);
+      if (cell.isCenter) {
+        blockStress.set(cell.key, (100 - stability) / 100);
+      } else if (angles.length <= 2 || (gap >= 179.9 && opposingPairs <= 1 && angles.length <= 3)) {
+        blockStress.set(cell.key, 0.85);
+      } else if (angles.length === 3) {
+        blockStress.set(cell.key, 0.62);
+      } else if (angles.length === 4) {
+        blockStress.set(cell.key, 0.25);
+      } else {
+        blockStress.set(cell.key, 0);
+      }
     }
   }
 
@@ -377,35 +351,37 @@ function countOpposingPairs(angles) {
 }
 
 /**
- * Choose a move for an AI player using live force-closure simulation.
+ * Choose a move for an AI player using fast force-closure simulation.
+ * - Uses short-circuit `hasAnySafeMove` to detect winning 1-ply traps without redundant O(N^2) stress maps.
+ * - Smart AI always takes guaranteed checkmate traps (never dilutes them via top-N random sampling).
  */
-export function chooseAIMove(board, requiredColor = 'any', difficulty = 'smart', rng = Math.random) {
-  const { keys } = getValidMoves(board, requiredColor);
+export function chooseAIMove(board, difficulty = 'smart', rng = Math.random) {
+  const keys = getValidMoves(board);
   if (keys.length === 0) return null;
 
-  const evaluated = keys.map((key) => {
-    const sim = simulateKnock(board, key);
-    if (sim.puppyFell) {
-      return { key, score: -10000, lethal: true };
+  const safeMoves = [];
+  for (const key of keys) {
+    const afterBoard = cloneBoard(board);
+    const sim = knockBlock(afterBoard, key);
+    if (sim.puppyFell) continue;
+
+    if (difficulty === 'casual') {
+      safeMoves.push({ key, score: 100 });
+      continue;
     }
 
-    const afterBoard = cloneBoard(board);
-    knockBlock(afterBoard, key);
-    const afterStats = analyzeBoardStability(afterBoard);
-
-    // Smart AI prefers safe moves that squeeze the opponent's remaining safe moves
-    // while avoiding accidentally leaving itself trapped on the next cycle.
-    const trapBonus = afterStats.safeMoveCount === 0 ? 500 : 0;
+    // Fast short-circuit trap check: if opponent has ZERO safe moves after this knock, it's an instant win!
+    const isWinningTrap = !hasAnySafeMove(afterBoard);
+    const remaining = getValidMoves(afterBoard).length;
     const cascadeBonus = Math.min(sim.allFallen.length - 1, 4) * 3;
-    const tensionBonus = (100 - afterStats.stability) * 0.2;
-    const score = 100 + trapBonus + cascadeBonus + tensionBonus + rng() * 10;
+    const pressureBonus = Math.max(0, 36 - remaining) * 0.4;
+    const score = (isWinningTrap ? 1000 : 100) + cascadeBonus + pressureBonus + rng() * 6;
 
-    return { key, score, lethal: false };
-  });
+    safeMoves.push({ key, score });
+  }
 
-  const safeMoves = evaluated.filter((m) => !m.lethal);
   if (safeMoves.length === 0) {
-    return evaluated[Math.floor(rng() * evaluated.length)].key;
+    return keys[Math.floor(rng() * keys.length)];
   }
 
   if (difficulty === 'casual') {
@@ -413,6 +389,8 @@ export function chooseAIMove(board, requiredColor = 'any', difficulty = 'smart',
   }
 
   safeMoves.sort((a, b) => b.score - a.score);
-  const topN = Math.min(3, safeMoves.length);
-  return safeMoves[Math.floor(rng() * topN)].key;
+  const bestScore = safeMoves[0].score;
+  // Only randomize among truly equivalent top-tier moves so winning traps are never diluted
+  const bestTier = safeMoves.filter((m) => bestScore - m.score <= 12);
+  return bestTier[Math.floor(rng() * bestTier.length)].key;
 }

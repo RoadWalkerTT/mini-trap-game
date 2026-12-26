@@ -117,8 +117,26 @@ function scanGitHistory() {
     commitCount = 0;
   }
 
-  const findings = scanText(logOut, 'git-history-metadata');
-  return { checked: true, commitCount, findings };
+  let tagOut = '';
+  let tagCount = 0;
+  try {
+    tagOut = execFileSync(
+      'git',
+      ['for-each-ref', 'refs/tags', '--format=%(taggeremail)%0a%(subject)%0a%(body)'],
+      { cwd: ROOT, encoding: 'utf8' }
+    );
+    const tagList = execFileSync('git', ['tag', '-l'], { cwd: ROOT, encoding: 'utf8' }).trim();
+    tagCount = tagList ? tagList.split('\n').length : 0;
+  } catch {
+    tagOut = '';
+    tagCount = 0;
+  }
+
+  const findings = [
+    ...scanText(logOut, 'git-history-metadata'),
+    ...scanText(tagOut, 'git-tag-metadata'),
+  ];
+  return { checked: true, commitCount, tagCount, findings };
 }
 
 function runSelfTest() {
@@ -149,7 +167,9 @@ const git = scanGitHistory();
 const totalFindings = [...tree.findings, ...git.findings];
 
 console.log(`Scanned files: ${tree.fileCount}`);
-console.log(`Git history checked: ${git.checked ? `yes (${git.commitCount} commits)` : 'not initialized'}`);
+console.log(
+  `Git history checked: ${git.checked ? `yes (${git.commitCount} commits, ${git.tagCount} tags)` : 'not initialized'}`
+);
 console.log(`Total findings: ${totalFindings.length}`);
 
 if (totalFindings.length > 0) {

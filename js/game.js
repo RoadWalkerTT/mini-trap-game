@@ -15,12 +15,10 @@ import {
 import { ToyAudio } from './audio.js';
 import { BoardRenderer } from './renderer.js';
 
-const PLAYER_COLORS = ['#EC4899', '#3B82F6', '#10B981', '#F59E0B'];
-
 const DEFAULT_CONFIG = {
   players: [
-    { name: '玩家 1', type: 'human', aiLevel: 'smart', color: PLAYER_COLORS[0], wins: 0 },
-    { name: '玩家 2', type: 'human', aiLevel: 'smart', color: PLAYER_COLORS[1], wins: 0 },
+    { name: '玩家 1', type: 'human', aiLevel: 'smart', colorIdx: 0, wins: 0 },
+    { name: '玩家 2', type: 'human', aiLevel: 'smart', colorIdx: 1, wins: 0 },
   ],
 };
 
@@ -37,6 +35,7 @@ class MiniTrapGame {
     this.phase = 'knock'; // 'knock' | 'animating' | 'gameover'
     this.logs = [];
     this.roundToken = 0;
+    this._lastFocusBeforeModal = null;
 
     this._cacheElements();
     this._initComponents();
@@ -51,6 +50,8 @@ class MiniTrapGame {
       turnPlayerDot: document.getElementById('turnPlayerDot'),
       turnTitle: document.getElementById('turnTitle'),
       turnHint: document.getElementById('turnHint'),
+      turnActionPill: document.getElementById('turnActionPill'),
+      btnShowResult: document.getElementById('btnShowResult'),
       stabilityValue: document.getElementById('stabilityValue'),
       stabilityFill: document.getElementById('stabilityFill'),
       stabilityTag: document.getElementById('stabilityTag'),
@@ -83,6 +84,7 @@ class MiniTrapGame {
 
       // Game over modal
       gameOverModal: document.getElementById('gameOverModal'),
+      gameOverClose: document.getElementById('gameOverClose'),
       gameOverBadge: document.getElementById('gameOverBadge'),
       gameOverTitle: document.getElementById('gameOverTitle'),
       gameOverSub: document.getElementById('gameOverSub'),
@@ -144,7 +146,9 @@ class MiniTrapGame {
 
     this.el.btnStartMatch.addEventListener('click', () => this._applySetupAndStart());
 
-    // Game over modal
+    // Game over modal (dismissible so players can inspect the fallen board & move log)
+    this.el.gameOverClose.addEventListener('click', () => this._closeModal(this.el.gameOverModal));
+    this.el.btnShowResult.addEventListener('click', () => this._openModal(this.el.gameOverModal));
     this.el.btnRematch.addEventListener('click', () => {
       this._closeModal(this.el.gameOverModal);
       this.startNewRound({ rotateStarter: true });
@@ -154,11 +158,24 @@ class MiniTrapGame {
       this._openSetupModal();
     });
 
-    // Backdrop click to close modals
-    [this.el.setupModal, this.el.rulesModal].forEach((modal) => {
+    // Backdrop click to close any open modal
+    const allModals = [this.el.setupModal, this.el.rulesModal, this.el.gameOverModal];
+    allModals.forEach((modal) => {
       modal.addEventListener('click', (e) => {
         if (e.target === modal) this._closeModal(modal);
       });
+    });
+
+    // Keyboard Escape closes the currently open modal
+    window.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape') return;
+      for (const modal of allModals) {
+        if (!modal.hidden) {
+          e.preventDefault();
+          this._closeModal(modal);
+          break;
+        }
+      }
     });
   }
 
@@ -167,19 +184,31 @@ class MiniTrapGame {
   }
 
   _openModal(modal) {
+    this._lastFocusBeforeModal = document.activeElement instanceof HTMLElement
+      ? document.activeElement
+      : null;
     modal.hidden = false;
+    const focusTarget = modal.querySelector('[data-autofocus], button, input, select');
+    if (focusTarget instanceof HTMLElement) {
+      focusTarget.focus();
+    }
   }
 
   _closeModal(modal) {
+    if (modal.hidden) return;
     modal.hidden = true;
+    if (this._lastFocusBeforeModal && document.contains(this._lastFocusBeforeModal)) {
+      this._lastFocusBeforeModal.focus();
+    }
+    this._lastFocusBeforeModal = null;
   }
 
   _applyQuickPreset(preset) {
     if (preset === '2p') {
       this.config = {
         players: [
-          { name: '玩家 1', type: 'human', aiLevel: 'smart', color: PLAYER_COLORS[0], wins: 0 },
-          { name: '玩家 2', type: 'human', aiLevel: 'smart', color: PLAYER_COLORS[1], wins: 0 },
+          { name: '玩家 1', type: 'human', aiLevel: 'smart', colorIdx: 0, wins: 0 },
+          { name: '玩家 2', type: 'human', aiLevel: 'smart', colorIdx: 1, wins: 0 },
         ],
       };
       this.starterIndex = 0;
@@ -188,8 +217,8 @@ class MiniTrapGame {
     } else {
       this.config = {
         players: [
-          { name: '玩家 1', type: 'human', aiLevel: 'smart', color: PLAYER_COLORS[0], wins: 0 },
-          { name: '小狗電腦', type: 'ai', aiLevel: 'smart', color: PLAYER_COLORS[1], wins: 0 },
+          { name: '玩家 1', type: 'human', aiLevel: 'smart', colorIdx: 0, wins: 0 },
+          { name: '小狗電腦', type: 'ai', aiLevel: 'smart', colorIdx: 1, wins: 0 },
         ],
       };
       this.starterIndex = 0;
@@ -238,7 +267,7 @@ class MiniTrapGame {
       return;
     }
 
-    const { keys } = getValidMoves(this.board, 'any');
+    const keys = getValidMoves(this.board);
     if (!keys.includes(key)) return;
 
     this._executeKnock(key);
@@ -247,7 +276,7 @@ class MiniTrapGame {
   _scheduleAIKnock(token) {
     setTimeout(() => {
       if (token !== this.roundToken || this.phase !== 'knock') return;
-      const pick = chooseAIMove(this.board, 'any', this.currentPlayer.aiLevel);
+      const pick = chooseAIMove(this.board, this.currentPlayer.aiLevel);
       if (pick) {
         this._executeKnock(pick);
       }
@@ -278,7 +307,6 @@ class MiniTrapGame {
 
       this.renderer.spawnFallingWaves(result.waves, boardBefore);
 
-      // Play staggered clatter for cascading blocks
       const cascadeCount = result.allFallen.length - 1;
       for (let i = 0; i < Math.min(cascadeCount, 8); i++) {
         this.audio.playBlockClatter(0.09 + i * 0.055, i % 4);
@@ -287,15 +315,17 @@ class MiniTrapGame {
       const colorName = cell.color === 'pink' ? '粉紅' : '白色';
 
       if (result.puppyFell) {
-        this.audio.playPuppyFall();
+        const centerWaveIdx = Math.max(0, result.waves.findIndex((w) => w.includes(hexKey(0, 0))));
+        this.audio.playPuppyFall(centerWaveIdx * 0.105);
         this._addLog(`${player.name} 敲掉了${colorName}冰塊，小狗失去支撐掉入陷阱！`);
         this.phase = 'gameover';
         this._updateUI();
 
+        const modalDelay = 1080 + centerWaveIdx * 110;
         setTimeout(() => {
           if (token !== this.roundToken) return;
           this._finishRound(player);
-        }, 1080);
+        }, modalDelay);
         return;
       }
 
@@ -357,7 +387,7 @@ class MiniTrapGame {
     const stabilityInfo = analyzeBoardStability(this.board);
     const validKeys =
       this.phase === 'knock' && this.currentPlayer.type === 'human'
-        ? getValidMoves(this.board, 'any').keys
+        ? getValidMoves(this.board)
         : [];
 
     this.renderer.setBoardState({
@@ -390,19 +420,23 @@ class MiniTrapGame {
     this.el.btnQuickAI.classList.toggle('is-active', isQuickAI);
     this.el.btnQuickAI.setAttribute('aria-pressed', String(isQuickAI));
 
-    // Turn banner dynamic color accent for instant Pass & Play turn clarity
-    this.el.turnBanner.style.setProperty('--active-player-color', player.color);
-    this.el.turnBanner.style.setProperty('--active-player-glow', `${player.color}44`);
-    this.el.turnPlayerDot.style.backgroundColor = player.color;
+    // Turn banner accent driven cleanly by data-player attribute (no inline style attributes)
+    const pIdx = String(player.colorIdx ?? this.turnIndex % 4);
+    this.el.turnBanner.dataset.player = pIdx;
+    this.el.turnPlayerDot.dataset.player = pIdx;
     this.el.turnTitle.textContent = `${player.name} 的回合${player.type === 'ai' ? '（AI 思考中）' : ''}`;
+
+    const isGameOver = this.phase === 'gameover';
+    this.el.turnActionPill.hidden = isGameOver;
+    this.el.btnShowResult.hidden = !isGameOver;
 
     if (this.phase === 'knock') {
       this.el.turnHint.textContent =
         player.type === 'human'
           ? '點擊盤面上任意 1 塊粉紅或白色冰塊敲落'
           : '電腦正在挑選要敲掉的冰塊...';
-    } else if (this.phase === 'gameover') {
-      this.el.turnHint.textContent = '小狗掉進陷阱裡了！';
+    } else if (isGameOver) {
+      this.el.turnHint.textContent = '小狗掉進陷阱裡了！可檢視盤面或點擊右側再戰';
     } else {
       this.el.turnHint.textContent = '敲擊結算中...';
     }
@@ -413,13 +447,13 @@ class MiniTrapGame {
     this.el.stabilityFill.style.width = `${pct}%`;
     this.el.stabilityFill.dataset.status = stabilityInfo.status;
 
-    const statusLabels = {
-      safe: '結構穩固',
-      warning: '開始鬆動',
-      danger: '隨時崩塌！',
-      collapsed: '已崩塌',
-    };
-    this.el.stabilityTag.textContent = statusLabels[stabilityInfo.status] || '結構穩固';
+    let tagText = '結構穩固';
+    if (stabilityInfo.status === 'collapsed') tagText = '已崩塌';
+    else if (stabilityInfo.safeMoveCount === 0) tagText = '絕境必倒！';
+    else if (stabilityInfo.status === 'danger') tagText = '隨時崩塌！';
+    else if (stabilityInfo.status === 'warning') tagText = '開始鬆動';
+
+    this.el.stabilityTag.textContent = tagText;
     this.el.stabilityTag.dataset.status = stabilityInfo.status;
 
     // Remaining pink & white non-center block counts
@@ -434,14 +468,15 @@ class MiniTrapGame {
     this.el.pinkCount.textContent = String(pinkLeft);
     this.el.whiteCount.textContent = String(whiteLeft);
 
-    // Player roster
+    // Player roster (uses semantic avatar-c0..c3 classes instead of inline style)
     this.el.playerList.innerHTML = this.config.players
       .map((p, idx) => {
-        const active = idx === this.turnIndex && this.phase !== 'gameover';
+        const active = idx === this.turnIndex && !isGameOver;
         const role = p.type === 'ai' ? (p.aiLevel === 'smart' ? 'AI 聰明' : 'AI 輕鬆') : '玩家';
+        const cIdx = p.colorIdx ?? idx % 4;
         return `
           <div class="player-row ${active ? 'is-active' : ''}">
-            <span class="player-avatar" style="background:${p.color}">${idx + 1}</span>
+            <span class="player-avatar avatar-c${cIdx}">${idx + 1}</span>
             <div class="player-meta">
               <div class="player-name">${this._escapeHtml(p.name)}</div>
               <div class="player-role">${role}</div>
@@ -486,12 +521,12 @@ class MiniTrapGame {
     this._draftPlayerCount = this.config.players.length;
     this._draftPlayers = [0, 1, 2, 3].map((i) => {
       const existing = this.config.players[i];
-      if (existing) return { ...existing };
+      if (existing) return { ...existing, colorIdx: i };
       return {
         name: `玩家 ${i + 1}`,
         type: 'human',
         aiLevel: 'smart',
-        color: PLAYER_COLORS[i],
+        colorIdx: i,
         wins: 0,
       };
     });
@@ -511,7 +546,7 @@ class MiniTrapGame {
       const roleVal = p.type === 'human' ? 'human' : `ai-${p.aiLevel}`;
       rows.push(`
         <div class="setup-player-row" data-idx="${i}">
-          <span class="player-avatar" style="background:${PLAYER_COLORS[i]}">${i + 1}</span>
+          <span class="player-avatar avatar-c${i}">${i + 1}</span>
           <input
             type="text"
             class="setup-name-input"
@@ -560,7 +595,7 @@ class MiniTrapGame {
         name: trimmed,
         type: p.type,
         aiLevel: p.aiLevel || 'smart',
-        color: PLAYER_COLORS[i],
+        colorIdx: i,
         wins: 0,
       });
     }

@@ -5,12 +5,12 @@
  * - Pink conical tabletop base & soft studio shadow
  * - Glossy white hexagonal tray frame (back rim + hollow cavity + front rim)
  * - 37 3D-extruded flat-top hexagonal ice blocks (pink & white with inset bevels)
- * - Expressive original white floppy-eared cloud-puppy standing on (0,0)
- * - Tumbling falling block particles & tabletop fallen debris
+ * - Unified depth-sorted pass for standing blocks, pre-break trembling blocks,
+ *   tumbling falling blocks, and the original floppy-eared cloud-puppy
  * - Animated 3D-styled pink toy hammer with comic impact burst
  */
 
-import { BOARD_RADIUS, hexKey } from './physics.js';
+import { hexKey } from './physics.js';
 
 const TILT_Y = 0.62;
 const SQRT3 = Math.sqrt(3);
@@ -52,9 +52,7 @@ export class BoardRenderer {
     };
     this.wobbleEnabled = true;
     this.interactive = true;
-
     this.hoveredKey = null;
-    this.pointerPos = { x: 0, y: 0, inside: false };
 
     // Animated visual effects
     this.fallingBlocks = [];
@@ -62,7 +60,8 @@ export class BoardRenderer {
     this.impactSparks = [];
     this.hammerAnim = null;
     this.puppyState = {
-      mode: 'standing', // 'standing' | 'falling' | 'fallen'
+      mode: 'standing', // 'standing' | 'pending_fall' | 'falling' | 'fallen'
+      fallStartAt: 0,
       yOffset: 0,
       vy: 0,
       rotation: 0,
@@ -90,6 +89,7 @@ export class BoardRenderer {
     if (stabilityInfo) this.stabilityInfo = stabilityInfo;
     this.wobbleEnabled = wobbleEnabled;
     this.interactive = interactive;
+    this._updateCursor();
   }
 
   resetVisuals() {
@@ -100,6 +100,7 @@ export class BoardRenderer {
     this.shakeIntensity = 0;
     this.puppyState = {
       mode: 'standing',
+      fallStartAt: 0,
       yOffset: 0,
       vy: 0,
       rotation: 0,
@@ -134,6 +135,8 @@ export class BoardRenderer {
 
   /**
    * Spawn falling block animations grouped by cascade waves.
+   * Blocks in later waves remain visible & trembling in place until their exact wave startAt,
+   * and the puppy synchronizes its fall to the center block's wave startAt.
    */
   spawnFallingWaves(waves, boardSnapshot) {
     const now = performance.now();
@@ -143,29 +146,32 @@ export class BoardRenderer {
         if (!cell) return;
         const pos = this.hexToScreen(cell.x, cell.y);
         const delay = waveIdx * 105 + idx * 18;
+        const startAt = now + delay;
 
         this.fallingBlocks.push({
           key,
           color: cell.color,
+          originY: cell.y,
           x: pos.x,
           y: pos.y,
           vx: (Math.random() - 0.5) * 45,
           vy: waveIdx === 0 ? 150 : 60,
           rot: 0,
           vRot: (Math.random() - 0.5) * 4.5,
-          startAt: now + delay,
+          startAt,
           alpha: 1,
           isCenter: cell.isCenter,
           settledDebris: false,
         });
 
         if (cell.isCenter) {
-          this.puppyState.mode = 'falling';
+          this.puppyState.mode = delay === 0 ? 'falling' : 'pending_fall';
+          this.puppyState.fallStartAt = startAt;
           this.puppyState.yOffset = 0;
-          this.puppyState.vy = -85; // brief startled hop before plunging!
+          this.puppyState.vy = delay === 0 ? -85 : 0;
           this.puppyState.rotation = 0;
           this.puppyState.vRot = (Math.random() > 0.5 ? 1 : -1) * 4.2;
-          this.shakeIntensity = 10;
+          if (delay === 0) this.shakeIntensity = 10;
         }
       });
     });
@@ -224,7 +230,21 @@ export class BoardRenderer {
   }
 
   _bindEvents() {
-    window.addEventListener('resize', () => this.resize());
+    let resizeRaf = null;
+    const scheduleResize = () => {
+      if (resizeRaf !== null) return;
+      resizeRaf = requestAnimationFrame(() => {
+        resizeRaf = null;
+        this.resize();
+      });
+    };
+
+    if (typeof ResizeObserver !== 'undefined' && this.canvas.parentElement) {
+      this._resizeObserver = new ResizeObserver(scheduleResize);
+      this._resizeObserver.observe(this.canvas.parentElement);
+    } else {
+      window.addEventListener('resize', scheduleResize);
+    }
 
     const getLocalPos = (e) => {
       const rect = this.canvas.getBoundingClientRect();
@@ -235,8 +255,9 @@ export class BoardRenderer {
     };
 
     this.canvas.addEventListener('pointermove', (e) => {
+      // Do not stick floating hover previews on touch devices
+      if (e.pointerType === 'touch') return;
       const pos = getLocalPos(e);
-      this.pointerPos = { ...pos, inside: true };
       const key = this._hitTestHex(pos.x, pos.y);
       if (key !== this.hoveredKey) {
         this.hoveredKey = key;
@@ -246,7 +267,6 @@ export class BoardRenderer {
     });
 
     this.canvas.addEventListener('pointerleave', () => {
-      this.pointerPos.inside = false;
       if (this.hoveredKey !== null) {
         this.hoveredKey = null;
         this.onHexHover(null);
@@ -255,6 +275,9 @@ export class BoardRenderer {
     });
 
     this.canvas.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'touch') {
+        this.hoveredKey = null;
+      }
       const pos = getLocalPos(e);
       const key = this._hitTestHex(pos.x, pos.y);
       if (key) {
@@ -289,7 +312,6 @@ export class BoardRenderer {
       const pt = this.hexToScreen(cell.x, cell.y);
       const dx = (mx - pt.x) / r;
       const dy = (my - pt.y) / (r * TILT_Y);
-      // Point-in-flat-top-hexagon test
       const ax = Math.abs(dx);
       const ay = Math.abs(dy);
       if (ay <= SQRT3 / 2 && ax <= 1 && SQRT3 * ax + ay <= SQRT3) {
@@ -336,12 +358,11 @@ export class BoardRenderer {
       }
       if (!fb.settledDebris && fb.y > this.cy + this.hexR * 4.9 && this.tableDebris.length < 10) {
         fb.settledDebris = true;
-        // Scatter a few fallen toy cubes around the tabletop base (just like the box photo!)
         const side = this.tableDebris.length % 2 === 0 ? -1 : 1;
         this.tableDebris.push({
           color: fb.color,
-          x: this.cx + side * (this.hexR * (3.1 + Math.random() * 2.3)),
-          y: this.cy + this.hexR * (5.3 + Math.random() * 0.75),
+          relX: side * (3.1 + Math.random() * 2.3),
+          relY: 5.3 + Math.random() * 0.75,
           rot: (Math.random() - 0.5) * 0.9,
           scale: 0.72 + Math.random() * 0.14,
         });
@@ -351,7 +372,13 @@ export class BoardRenderer {
       }
     }
 
-    // Update falling puppy
+    // Synchronize puppy fall with its center block's cascade wave
+    if (this.puppyState.mode === 'pending_fall' && now >= this.puppyState.fallStartAt) {
+      this.puppyState.mode = 'falling';
+      this.puppyState.vy = -85;
+      this.shakeIntensity = Math.max(this.shakeIntensity, 10);
+    }
+
     if (this.puppyState.mode === 'falling') {
       this.puppyState.vy += 860 * dt;
       this.puppyState.yOffset += this.puppyState.vy * dt;
@@ -400,7 +427,6 @@ export class BoardRenderer {
 
   /** Vertices of the hexagonal outer tray frame (pointy-top/bottom matching the 37-hex boundary) */
   _frameVertices(radiusScale, yShift = 0) {
-    // 6 corners of a radius-3 flat-top hex grid align at angles 30°, 90°, 150°, 210°, 270°, 330°
     const R = this.hexR * radiusScale;
     const pts = [];
     for (let i = 0; i < 6; i++) {
@@ -433,39 +459,41 @@ export class BoardRenderer {
     // 3. Outer white frame back shell + hollow dark-pink cavity interior
     this._drawFrameBackAndCavity(ctx);
 
-    // 4. Falling blocks dropping into the cavity
-    this._drawFallingBlocks(ctx, now);
-
-    // 5. Standing 37 hex blocks sorted back-to-front + Cloud Puppy on center
+    // 4. Unified back-to-front depth-sorted pass: standing blocks, pending/falling blocks, and puppy
+    const drawList = [];
     if (this.board) {
-      const standing = [...this.board.values()]
-        .filter((c) => c.standing)
-        .sort((a, b) => a.y - b.y);
-
-      let puppyDrawn = false;
-      const centerY = 0;
-
-      for (const cell of standing) {
-        // Depth-sort puppy at center Y so front blocks naturally occlude it if falling
-        if (!puppyDrawn && cell.y > centerY + 0.01 && this.puppyState.mode !== 'fallen') {
-          this._drawPuppy(ctx, now);
-          puppyDrawn = true;
+      for (const cell of this.board.values()) {
+        if (cell.standing) {
+          drawList.push({ kind: 'standing', sortY: cell.y, order: 0, item: cell });
         }
-        this._drawHexBlock(ctx, cell, now);
       }
+    }
+    for (const fb of this.fallingBlocks) {
+      drawList.push({ kind: 'falling', sortY: fb.originY, order: 0, item: fb });
+    }
+    if (this.puppyState.mode !== 'fallen') {
+      drawList.push({ kind: 'puppy', sortY: 0, order: 1, item: null });
+    }
 
-      if (!puppyDrawn && this.puppyState.mode !== 'fallen') {
+    drawList.sort((a, b) => (a.sortY !== b.sortY ? a.sortY - b.sortY : a.order - b.order));
+
+    for (const entry of drawList) {
+      if (entry.kind === 'standing') {
+        this._drawHexBlock(ctx, entry.item, now);
+      } else if (entry.kind === 'falling') {
+        this._drawFallingBlockItem(ctx, entry.item, now);
+      } else {
         this._drawPuppy(ctx, now);
       }
     }
 
-    // 6. Front white frame rim + bumper stickers (masks falling blocks/puppy!)
+    // 5. Front white frame rim + bumper stickers (masks falling blocks/puppy!)
     this._drawFrameFrontRim(ctx);
 
-    // 7. Comic impact sparks
+    // 6. Comic impact sparks
     this._drawSparks(ctx);
 
-    // 8. Pink toy hammer (hover preview or active strike swing)
+    // 7. Pink toy hammer (hover preview or active strike swing)
     this._drawHammer(ctx, now);
 
     ctx.restore();
@@ -474,7 +502,6 @@ export class BoardRenderer {
   _drawTableBase(ctx) {
     const baseY = this.cy + this.hexR * 5.95;
 
-    // Soft studio shadow ellipse on table
     const shadowGrad = ctx.createRadialGradient(
       this.cx, baseY + 12, this.hexR * 0.9,
       this.cx, baseY + 12, this.hexR * 5.6
@@ -487,7 +514,6 @@ export class BoardRenderer {
     ctx.fillStyle = shadowGrad;
     ctx.fill();
 
-    // Pink conical / trapezoidal support stand extending below the front white rim
     const topLeftX = this.cx - this.hexR * 4.8;
     const topRightX = this.cx + this.hexR * 4.8;
     const topY = this.cy + this.hexR * 2.8;
@@ -509,7 +535,6 @@ export class BoardRenderer {
     ctx.fillStyle = baseGrad;
     ctx.fill();
 
-    // Specular highlight facet on pink base
     ctx.beginPath();
     ctx.moveTo(this.cx - this.hexR * 2.6, topY + 10);
     ctx.lineTo(this.cx - this.hexR * 0.45, topY + 10);
@@ -523,7 +548,7 @@ export class BoardRenderer {
   _drawTableDebris(ctx) {
     for (const d of this.tableDebris) {
       ctx.save();
-      ctx.translate(d.x, d.y);
+      ctx.translate(this.cx + d.relX * this.hexR, this.cy + d.relY * this.hexR);
       ctx.rotate(d.rot);
       ctx.scale(d.scale, d.scale);
       const pal = PALETTE[d.color];
@@ -531,18 +556,15 @@ export class BoardRenderer {
       const h = this.blockH * 0.52;
       const topPts = this._hexVertices(0, 0, r);
 
-      // Soft shadow
       ctx.beginPath();
       ctx.ellipse(3, h + 4, r * 0.9, r * 0.45, 0, 0, Math.PI * 2);
       ctx.fillStyle = 'rgba(130, 42, 82, 0.16)';
       ctx.fill();
 
-      // Side walls
       this._drawQuad(ctx, topPts[2], topPts[3], h, pal.wallLeft);
       this._drawQuad(ctx, topPts[1], topPts[2], h, pal.wallMid);
       this._drawQuad(ctx, topPts[0], topPts[1], h, pal.wallRight);
 
-      // Top face
       ctx.beginPath();
       topPts.forEach((p, idx) => (idx === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
       ctx.closePath();
@@ -561,7 +583,6 @@ export class BoardRenderer {
     const innerPts = this._frameVertices(6.46, 0);
     const rimH = this.blockH * 1.12;
 
-    // Outer tray top surface (glossy white ABS plastic)
     const frameGrad = ctx.createLinearGradient(
       this.cx - this.hexR * 6.5, this.cy - this.hexR * 4.5,
       this.cx + this.hexR * 6.5, this.cy + this.hexR * 4.5
@@ -579,7 +600,6 @@ export class BoardRenderer {
     ctx.strokeStyle = '#DCE1EE';
     ctx.stroke();
 
-    // Inner hollow cavity
     const cavityGrad = ctx.createRadialGradient(
       this.cx, this.cy + 14, this.hexR * 0.5,
       this.cx, this.cy, this.hexR * 6.2
@@ -594,11 +614,9 @@ export class BoardRenderer {
     ctx.fillStyle = cavityGrad;
     ctx.fill();
 
-    // Inner back vertical walls of the white frame (visible inside the top half of cavity)
     this._drawQuad(ctx, innerPts[3], innerPts[4], rimH * 0.72, '#D7DCE8');
     this._drawQuad(ctx, innerPts[4], innerPts[5], rimH * 0.72, '#C8CFE0');
 
-    // Back-right pink sticker accent on white frame (matching box photo!)
     this._drawFrameSticker(ctx, outerPts[4], outerPts[5], innerPts[4], innerPts[5], 'MINI TRAP');
   }
 
@@ -607,7 +625,6 @@ export class BoardRenderer {
     const innerPts = this._frameVertices(6.46, 0);
     const rimH = this.blockH * 1.15;
 
-    // Front top-lip strips covering any falling block/puppy passing beneath the front rim
     const drawStrip = (oA, oB, iB, iA, color) => {
       ctx.beginPath();
       ctx.moveTo(oA.x, oA.y);
@@ -622,15 +639,12 @@ export class BoardRenderer {
       ctx.stroke();
     };
 
-    // Front-left lip (vertex 2 -> 1), front-right lip (vertex 1 -> 0)
     drawStrip(outerPts[2], outerPts[1], innerPts[1], innerPts[2], '#F8F9FC');
     drawStrip(outerPts[1], outerPts[0], innerPts[0], innerPts[1], '#F1F3F8');
 
-    // Outer extruded 3D front walls of white frame
     this._drawQuad(ctx, outerPts[1], outerPts[2], rimH, '#E1E6F0');
     this._drawQuad(ctx, outerPts[0], outerPts[1], rimH, '#CFD6E4');
 
-    // Crisp rim outline highlights
     ctx.beginPath();
     ctx.moveTo(outerPts[2].x, outerPts[2].y);
     ctx.lineTo(outerPts[1].x, outerPts[1].y);
@@ -639,7 +653,6 @@ export class BoardRenderer {
     ctx.strokeStyle = 'rgba(255, 255, 255, 0.9)';
     ctx.stroke();
 
-    // Front-left pink sticker ("MINI TRAP GAME") matching box photo!
     this._drawFrameSticker(ctx, outerPts[2], outerPts[1], innerPts[2], innerPts[1], 'MINI TRAP GAME');
   }
 
@@ -658,7 +671,6 @@ export class BoardRenderer {
     ctx.translate(cx, cy);
     ctx.rotate(angle);
 
-    // Pink capsule sticker
     const r = thick / 2;
     ctx.beginPath();
     ctx.roundRect(-len / 2, -thick / 2, len, thick, r);
@@ -701,7 +713,6 @@ export class BoardRenderer {
     let ox = 0;
     let oy = 0;
 
-    // Subtle wobble for stressed blocks when danger hint is ON
     if (this.wobbleEnabled && stress > 0.45) {
       const amp = cell.isCenter
         ? (stress > 0.6 ? 2.2 : 1.0)
@@ -711,7 +722,6 @@ export class BoardRenderer {
       oy = Math.cos(now * speed * 1.1 + cell.r * 1.9) * (amp * 0.45);
     }
 
-    // Hover lift for valid clickable blocks
     if (isHovered && isValid) {
       oy -= 4.5;
     }
@@ -722,13 +732,10 @@ export class BoardRenderer {
     const cy = pt.y + oy;
     const topPts = this._hexVertices(cx, cy, r);
 
-    // 3 visible extruded front walls of flat-top hex:
-    // vertices: 0(0° right), 1(60° bot-right), 2(120° bot-left), 3(180° left), 4(240° top-left), 5(300° top-right)
     this._drawQuad(ctx, topPts[2], topPts[3], h, pal.wallLeft);
     this._drawQuad(ctx, topPts[1], topPts[2], h, pal.wallMid);
     this._drawQuad(ctx, topPts[0], topPts[1], h, pal.wallRight);
 
-    // Subtle vertical edge creases on walls
     ctx.strokeStyle = 'rgba(0, 0, 0, 0.08)';
     ctx.lineWidth = 1;
     [1, 2].forEach((idx) => {
@@ -738,7 +745,6 @@ export class BoardRenderer {
       ctx.stroke();
     });
 
-    // Top face fill with soft studio gradient
     const topGrad = ctx.createLinearGradient(cx - r, cy - r * TILT_Y, cx + r, cy + r * TILT_Y);
     topGrad.addColorStop(0, pal.topLight);
     topGrad.addColorStop(1, pal.topDark);
@@ -752,7 +758,6 @@ export class BoardRenderer {
     ctx.strokeStyle = isHovered && isValid ? '#FF2E88' : pal.stroke;
     ctx.stroke();
 
-    // Molded inset inner hexagon bevel (signature detail from the physical toy!)
     const innerPts = this._hexVertices(cx, cy, r * 0.72);
     ctx.beginPath();
     innerPts.forEach((p, idx) => (idx === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
@@ -761,7 +766,6 @@ export class BoardRenderer {
     ctx.strokeStyle = pal.bevel;
     ctx.stroke();
 
-    // Inner top specular rim
     ctx.beginPath();
     ctx.moveTo(innerPts[3].x, innerPts[3].y);
     ctx.lineTo(innerPts[4].x, innerPts[4].y);
@@ -770,65 +774,67 @@ export class BoardRenderer {
     ctx.strokeStyle = 'rgba(255, 255, 255, 0.65)';
     ctx.stroke();
 
-    // Valid target subtle glow & hover feedback
-    if (isValid) {
-      if (isHovered) {
-        ctx.beginPath();
-        topPts.forEach((p, idx) => (idx === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
-        ctx.closePath();
-        ctx.fillStyle = 'rgba(255, 46, 136, 0.14)';
-        ctx.fill();
-        ctx.lineWidth = 2.4;
-        ctx.strokeStyle = '#FF2E88';
-        ctx.stroke();
-      } else {
-        const pulse = 0.22 + 0.16 * Math.sin(now * 0.005);
-        ctx.beginPath();
-        innerPts.forEach((p, idx) => (idx === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
-        ctx.closePath();
-        ctx.lineWidth = 1.8;
-        ctx.strokeStyle = cell.color === 'pink'
-          ? `rgba(255, 255, 255, ${pulse + 0.25})`
-          : `rgba(236, 72, 153, ${pulse + 0.15})`;
-        ctx.stroke();
-      }
-    } else if (this.interactive && this.validKeys.size > 0 && !cell.isCenter) {
-      // Gently tone down non-matching color blocks so required color stands out
+    if (isValid && isHovered) {
       ctx.beginPath();
       topPts.forEach((p, idx) => (idx === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
       ctx.closePath();
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.28)';
+      ctx.fillStyle = 'rgba(255, 46, 136, 0.14)';
       ctx.fill();
+      ctx.lineWidth = 2.4;
+      ctx.strokeStyle = '#FF2E88';
+      ctx.stroke();
     }
   }
 
-  _drawFallingBlocks(ctx, now) {
-    for (const fb of this.fallingBlocks) {
-      if (now < fb.startAt) continue;
-      ctx.save();
-      ctx.globalAlpha = Math.max(0, fb.alpha);
+  /**
+   * Draw a single falling block:
+   * - While waiting for its cascade wave (`now < fb.startAt`), render it trembling in place
+   *   so cascading blocks never vanish and pop back into mid-air.
+   * - Once released (`now >= fb.startAt`), render it tumbling downward in proper depth order.
+   */
+  _drawFallingBlockItem(ctx, fb, now) {
+    const waiting = now < fb.startAt;
+    const pal = PALETTE[fb.color];
+    const r = waiting ? this.hexR * 0.94 : this.hexR * 0.9;
+    const h = waiting ? this.blockH : this.blockH * 0.85;
+
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, fb.alpha);
+    if (waiting) {
+      const tremorX = Math.sin(now * 0.08 + fb.originY * 5) * 2.2;
+      const tremorY = Math.cos(now * 0.09 + fb.x) * 1.1;
+      ctx.translate(fb.x + tremorX, fb.y + tremorY);
+    } else {
       ctx.translate(fb.x, fb.y);
       ctx.rotate(fb.rot);
-
-      const pal = PALETTE[fb.color];
-      const r = this.hexR * 0.9;
-      const h = this.blockH * 0.85;
-      const topPts = this._hexVertices(0, 0, r);
-
-      this._drawQuad(ctx, topPts[2], topPts[3], h, pal.wallLeft);
-      this._drawQuad(ctx, topPts[1], topPts[2], h, pal.wallMid);
-      this._drawQuad(ctx, topPts[0], topPts[1], h, pal.wallRight);
-
-      ctx.beginPath();
-      topPts.forEach((p, idx) => (idx === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
-      ctx.closePath();
-      ctx.fillStyle = pal.topLight;
-      ctx.fill();
-      ctx.lineWidth = 1.4;
-      ctx.strokeStyle = pal.stroke;
-      ctx.stroke();
-      ctx.restore();
     }
+
+    const topPts = this._hexVertices(0, 0, r);
+
+    this._drawQuad(ctx, topPts[2], topPts[3], h, pal.wallLeft);
+    this._drawQuad(ctx, topPts[1], topPts[2], h, pal.wallMid);
+    this._drawQuad(ctx, topPts[0], topPts[1], h, pal.wallRight);
+
+    ctx.beginPath();
+    topPts.forEach((p, idx) => (idx === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+    ctx.closePath();
+    ctx.fillStyle = pal.topLight;
+    ctx.fill();
+    ctx.lineWidth = 1.4;
+    ctx.strokeStyle = pal.stroke;
+    ctx.stroke();
+
+    if (waiting) {
+      const innerPts = this._hexVertices(0, 0, r * 0.72);
+      ctx.beginPath();
+      innerPts.forEach((p, idx) => (idx === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+      ctx.closePath();
+      ctx.lineWidth = 1.6;
+      ctx.strokeStyle = pal.bevel;
+      ctx.stroke();
+    }
+
+    ctx.restore();
   }
 
   /** Original floppy-eared white cloud-puppy standing on center hex (0,0) */
@@ -836,14 +842,18 @@ export class BoardRenderer {
     const centerPt = this.hexToScreen(0, 0);
     const status = this.stabilityInfo.status || 'safe';
     const scale = this.hexR / 34;
+    const isPending = this.puppyState.mode === 'pending_fall';
+    const isStandingLike = this.puppyState.mode === 'standing' || isPending;
 
     const idleBounce = this.puppyState.mode === 'standing'
       ? Math.sin(now * 0.0055) * 2.2
       : 0;
     const bumpHop = Math.sin(this.puppyState.blockedBump * Math.PI) * 14;
-    const panicJitterX = (this.puppyState.mode === 'standing' && status === 'danger' && this.wobbleEnabled)
-      ? Math.sin(now * 0.045) * 2.6
-      : 0;
+    const panicJitterX = isPending
+      ? Math.sin(now * 0.085) * 3.4
+      : (this.puppyState.mode === 'standing' && status === 'danger' && this.wobbleEnabled)
+        ? Math.sin(now * 0.045) * 2.6
+        : 0;
 
     const px = centerPt.x + panicJitterX;
     const py = centerPt.y + this.puppyState.yOffset - idleBounce - bumpHop;
@@ -851,8 +861,7 @@ export class BoardRenderer {
     ctx.save();
     ctx.translate(px, py);
 
-    // Contact shadow on center hex when standing
-    if (this.puppyState.mode === 'standing') {
+    if (isStandingLike) {
       ctx.beginPath();
       ctx.ellipse(0, 4 + idleBounce * 0.5, 20 * scale, 9 * scale, 0, 0, Math.PI * 2);
       ctx.fillStyle = 'rgba(130, 56, 94, 0.22)';
@@ -862,7 +871,7 @@ export class BoardRenderer {
     ctx.rotate(this.puppyState.rotation);
     ctx.scale(scale, scale);
 
-    const earFlap = this.puppyState.mode === 'falling'
+    const earFlap = this.puppyState.mode === 'falling' || isPending
       ? Math.sin(now * 0.04) * 0.55 - 0.5
       : status === 'danger'
         ? Math.sin(now * 0.025) * 0.18 - 0.12
@@ -879,8 +888,8 @@ export class BoardRenderer {
       ctx.stroke();
     });
 
-    // Little arms (raised when panicking or falling!)
-    const armAngle = (status === 'danger' || this.puppyState.mode === 'falling') ? -0.85 : 0.35;
+    // Little arms
+    const armAngle = (status === 'danger' || isPending || this.puppyState.mode === 'falling') ? -0.85 : 0.35;
     [-1, 1].forEach((side) => {
       ctx.save();
       ctx.translate(side * 15, -22);
@@ -904,7 +913,7 @@ export class BoardRenderer {
     ctx.fill();
     ctx.stroke();
 
-    // Long floppy cloud ears (left & right)
+    // Long floppy cloud ears
     [-1, 1].forEach((side) => {
       ctx.save();
       ctx.translate(side * 20, -45);
@@ -939,32 +948,27 @@ export class BoardRenderer {
       ctx.fill();
     });
 
-    // Eyes (expression changes by stability & state!)
-    if (this.puppyState.mode === 'falling') {
-      // Comic > < squeezed eyes
+    // Eyes
+    if (this.puppyState.mode === 'falling' || isPending) {
       ctx.strokeStyle = '#38BDF8';
       ctx.lineWidth = 2.6;
       ctx.lineCap = 'round';
-      // Left >
       ctx.beginPath();
       ctx.moveTo(-13, -50);
       ctx.lineTo(-7.5, -46.5);
       ctx.lineTo(-13, -43);
       ctx.stroke();
-      // Right <
       ctx.beginPath();
       ctx.moveTo(13, -50);
       ctx.lineTo(7.5, -46.5);
       ctx.lineTo(13, -43);
       ctx.stroke();
     } else {
-      // Bright sky-blue oval eyes
       [-10.5, 10.5].forEach((ex) => {
         ctx.beginPath();
         ctx.ellipse(ex, -46.5, 3.6, status === 'danger' ? 4.8 : 4.2, 0, 0, Math.PI * 2);
         ctx.fillStyle = '#38A3E8';
         ctx.fill();
-        // Catchlight
         ctx.beginPath();
         ctx.arc(ex - 1.1, -48.2, 1.4, 0, Math.PI * 2);
         ctx.fillStyle = '#FFFFFF';
@@ -973,8 +977,7 @@ export class BoardRenderer {
     }
 
     // Mouth
-    if (this.puppyState.mode === 'falling' || status === 'danger') {
-      // Surprised 'o' mouth
+    if (this.puppyState.mode === 'falling' || isPending || status === 'danger') {
       ctx.beginPath();
       ctx.ellipse(0, -40.5, 3.8, 4.6, 0, 0, Math.PI * 2);
       ctx.fillStyle = '#FF7EA8';
@@ -983,7 +986,6 @@ export class BoardRenderer {
       ctx.strokeStyle = '#8B5A76';
       ctx.stroke();
     } else if (status === 'warning') {
-      // Tiny wavy nervous mouth
       ctx.beginPath();
       ctx.moveTo(-4, -41);
       ctx.quadraticCurveTo(-2, -39, 0, -41);
@@ -992,7 +994,6 @@ export class BoardRenderer {
       ctx.strokeStyle = '#7A657A';
       ctx.stroke();
     } else {
-      // Happy cheerful open smile
       ctx.beginPath();
       ctx.moveTo(-4.5, -42.5);
       ctx.quadraticCurveTo(0, -35.5, 4.5, -42.5);
@@ -1034,7 +1035,6 @@ export class BoardRenderer {
   }
 
   _drawHammer(ctx, now) {
-    // Active strike swing animation
     if (this.hammerAnim) {
       const elapsed = now - this.hammerAnim.startTime;
       const p = Math.min(1, elapsed / this.hammerAnim.duration);
@@ -1042,17 +1042,14 @@ export class BoardRenderer {
       let yLift = 0;
 
       if (p < 0.30) {
-        // Wind-up backswing
         const k = p / 0.30;
         angle = 0.25 + k * 0.55;
         yLift = -18 - k * 14;
       } else if (p < 0.52) {
-        // Fast snappy strike down!
         const k = (p - 0.30) / 0.22;
         angle = 0.80 - k * 1.18;
         yLift = -32 + k * 34;
       } else {
-        // Elastic rebound & fade out
         const k = (p - 0.52) / 0.48;
         angle = -0.38 + Math.sin(k * Math.PI) * 0.42;
         yLift = 2 - k * 24;
@@ -1060,7 +1057,6 @@ export class BoardRenderer {
 
       const alpha = p > 0.72 ? 1 - (p - 0.72) / 0.28 : 1;
 
-      // Draw comic impact burst lines right at strike frame (just like the box photo!)
       if (p >= 0.44 && p <= 0.72) {
         this._drawImpactBurst(ctx, this.hammerAnim.x, this.hammerAnim.y - 4, (p - 0.44) / 0.28);
       }
@@ -1069,7 +1065,6 @@ export class BoardRenderer {
       return;
     }
 
-    // Hover preview hammer poised over valid target block
     if (this.interactive && this.hoveredKey && this.validKeys.has(this.hoveredKey) && this.board) {
       const cell = this.board.get(this.hoveredKey);
       if (cell && cell.standing) {
@@ -1101,7 +1096,6 @@ export class BoardRenderer {
     ctx.restore();
   }
 
-  /** Draw the iconic hot-pink plastic toy mallet from the photo */
   _renderToyHammerSprite(ctx, pivotX, pivotY, angle, alpha = 1) {
     const s = this.hexR / 36;
     ctx.save();
@@ -1110,7 +1104,6 @@ export class BoardRenderer {
     ctx.scale(s, s);
     ctx.rotate(angle);
 
-    // Handle extending up-right
     const handleGrad = ctx.createLinearGradient(0, -6, 95, 6);
     handleGrad.addColorStop(0, '#F05A97');
     handleGrad.addColorStop(0.5, '#FF8BBC');
@@ -1124,7 +1117,6 @@ export class BoardRenderer {
     ctx.strokeStyle = '#FFFFFF';
     ctx.stroke();
 
-    // Mallet head (angled ice-pick back + flat hammer face front, matching the box photo!)
     const headGrad = ctx.createLinearGradient(-16, -24, 22, 22);
     headGrad.addColorStop(0, '#FFA3C8');
     headGrad.addColorStop(0.5, '#EC508F');
@@ -1133,10 +1125,10 @@ export class BoardRenderer {
     ctx.beginPath();
     ctx.moveTo(-18, -14);
     ctx.lineTo(14, -14);
-    ctx.lineTo(22, -34); // pointed pick tail
+    ctx.lineTo(22, -34);
     ctx.lineTo(6, -28);
     ctx.lineTo(-14, -22);
-    ctx.lineTo(-22, 16); // flat striking face
+    ctx.lineTo(-22, 16);
     ctx.lineTo(12, 20);
     ctx.lineTo(14, -14);
     ctx.closePath();
@@ -1146,7 +1138,6 @@ export class BoardRenderer {
     ctx.strokeStyle = '#FFFFFF';
     ctx.stroke();
 
-    // Cute white sticker badge on hammer head
     ctx.beginPath();
     ctx.roundRect(-10, -8, 18, 16, 4);
     ctx.fillStyle = '#FFFFFF';

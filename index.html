@@ -40,7 +40,8 @@
               <div id="turnHint" class="turn-hint">點擊盤面上任意 1 塊冰塊敲落</div>
             </div>
           </div>
-          <span class="turn-action-pill">每回合敲 1 塊</span>
+          <span id="turnActionPill" class="turn-action-pill">每回合敲 1 塊</span>
+          <button id="btnShowResult" class="toy-btn toy-btn-primary toy-btn-sm" type="button" hidden>查看結算／再戰</button>
         </div>
 
         <div class="canvas-stage">
@@ -57,7 +58,7 @@
               <strong id="stabilityValue" class="stability-num">100%</strong>
             </div>
             <div class="stability-track" aria-hidden="true">
-              <div id="stabilityFill" class="stability-fill" data-status="safe" style="width: 100%"></div>
+              <div id="stabilityFill" class="stability-fill" data-status="safe"></div>
             </div>
           </div>
 
@@ -143,7 +144,7 @@
         </ol>
       </div>
       <div class="modal-foot">
-        <button id="rulesOk" class="toy-btn toy-btn-primary" type="button">我知道了</button>
+        <button id="rulesOk" class="toy-btn toy-btn-primary" type="button" data-autofocus>我知道了</button>
       </div>
     </div>
   </div>
@@ -151,13 +152,16 @@
   <!-- Game Over Modal -->
   <div id="gameOverModal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="gameOverTitle">
     <div class="modal-card gameover-card">
-      <div id="gameOverBadge" class="gameover-badge">陷阱觸發！</div>
+      <div class="gameover-top">
+        <div id="gameOverBadge" class="gameover-badge">陷阱觸發！</div>
+        <button id="gameOverClose" class="icon-close" type="button" aria-label="關閉檢視盤面">×</button>
+      </div>
       <h2 id="gameOverTitle" class="gameover-title">玩家 1 讓小狗掉下去了！</h2>
       <p id="gameOverSub" class="gameover-sub">本局勝出者：玩家 2</p>
       <div id="gameOverStats" class="gameover-stats"></div>
       <div class="modal-foot modal-foot-split">
         <button id="btnChangeSetup" class="toy-btn" type="button">更改設定</button>
-        <button id="btnRematch" class="toy-btn toy-btn-primary" type="button">輪換先手再戰！</button>
+        <button id="btnRematch" class="toy-btn toy-btn-primary" type="button" data-autofocus>輪換先手再戰！</button>
       </div>
     </div>
   </div>

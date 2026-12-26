@@ -107,10 +107,10 @@ export class ToyAudio {
   }
 
   /** Cartoon slide-whistle + tumble crash when the puppy falls */
-  playPuppyFall() {
+  playPuppyFall(delaySec = 0) {
     const ctx = this._ensureContext();
     if (!ctx) return;
-    const now = ctx.currentTime;
+    const now = ctx.currentTime + delaySec;
 
     // Slide whistle downward
     const slide = ctx.createOscillator();
