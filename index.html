@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MINI TRAP GAME — 敲冰塊陷阱派對網頁版</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Toybox Header -->
+    <header class="topbar">
+      <div class="brand-lockup">
+        <div class="brand-pill">AGES 3+ · 2–4 PLAYERS</div>
+        <h1 class="brand-title">MINI TRAP GAME</h1>
+      </div>
+
+      <nav class="topbar-actions" aria-label="遊戲控制列">
+        <button id="btnSetup" class="toy-btn toy-btn-primary" type="button">新局設定</button>
+        <button id="btnRestart" class="toy-btn" type="button">重開本局</button>
+        <button id="btnWobble" class="toy-btn" type="button" aria-pressed="true">晃動警示：開</button>
+        <button id="btnSound" class="toy-btn" type="button" aria-pressed="true">音效：開</button>
+        <button id="btnRules" class="toy-btn" type="button">規則說明</button>
+      </nav>
+    </header>
+
+    <!-- Main Asymmetric Tabletop Workspace -->
+    <main class="stage-grid">
+      <!-- Left Hero: Isometric 37-Hex Tabletop Board -->
+      <section class="board-panel" aria-label="敲冰塊遊戲盤面">
+        <div id="turnBanner" class="turn-banner" role="status" aria-live="polite">
+          <div class="turn-banner-main">
+            <span id="turnPlayerDot" class="turn-dot"></span>
+            <div>
+              <div id="turnTitle" class="turn-title">玩家 1 的回合</div>
+              <div id="turnHint" class="turn-hint">點擊右側轉盤決定要敲哪種冰塊</div>
+            </div>
+          </div>
+          <div id="quotaChips" class="quota-chips"></div>
+        </div>
+
+        <div class="canvas-stage">
+          <canvas id="boardCanvas" aria-label="六角形敲冰塊立體盤面"></canvas>
+          <div id="toast" class="stage-toast" role="alert" aria-live="assertive"></div>
+        </div>
+
+        <!-- Bottom Telemetry Bar -->
+        <div class="board-footer">
+          <div class="stability-box">
+            <div class="stability-head">
+              <span class="stability-label">中央結構穩定度</span>
+              <span id="stabilityTag" class="stability-tag" data-status="safe">結構穩固</span>
+              <strong id="stabilityValue" class="stability-num">100%</strong>
+            </div>
+            <div class="stability-track" aria-hidden="true">
+              <div id="stabilityFill" class="stability-fill" data-status="safe" style="width: 100%"></div>
+            </div>
+          </div>
+
+          <div class="block-counter" aria-label="剩餘冰塊統計">
+            <div class="counter-chip">
+              <span class="hex-swatch swatch-pink"></span>
+              <span>粉紅</span>
+              <strong id="pinkCount">18</strong>
+            </div>
+            <div class="counter-chip">
+              <span class="hex-swatch swatch-white"></span>
+              <span>白色</span>
+              <strong id="whiteCount">18</strong>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Right Control Dock: Spinner + Players + Move Log -->
+      <aside class="control-dock">
+        <!-- Interactive Physical-Style Spinner Card -->
+        <section id="spinnerCard" class="dock-card spinner-card" aria-label="命運轉盤">
+          <div class="card-header">
+            <h2>命運轉盤</h2>
+            <span class="key-hint">空白鍵可轉</span>
+          </div>
+          <div class="spinner-wrap">
+            <canvas id="spinnerCanvas" width="210" height="210" aria-label="點擊轉動命運轉盤"></canvas>
+          </div>
+          <button id="spinBtn" class="toy-btn toy-btn-spin" type="button">轉動轉盤！</button>
+        </section>
+
+        <!-- Free Strategy Mode Indicator -->
+        <section id="freeModeBadge" class="dock-card free-mode-card" hidden>
+          <h2>自由策略模式</h2>
+          <p>免轉盤！每回合可自由挑選盤面上任意 1 塊粉紅或白色冰塊敲擊，考驗極限結構平衡。</p>
+        </section>
+
+        <!-- Players Roster -->
+        <section class="dock-card" aria-label="玩家順位與戰績">
+          <div class="card-header">
+            <h2>玩家順位</h2>
+            <span class="sub-tag">2–4 人同樂</span>
+          </div>
+          <div id="playerList" class="player-list"></div>
+        </section>
+
+        <!-- Compact Move Feed -->
+        <section class="dock-card log-card" aria-label="戰況紀錄">
+          <div class="card-header">
+            <h2>近期動作</h2>
+          </div>
+          <ul id="moveLog" class="move-log"></ul>
+        </section>
+      </aside>
+    </main>
+  </div>
+
+  <!-- Setup Modal -->
+  <div id="setupModal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="setupTitle">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2 id="setupTitle">新局設定</h2>
+        <button id="setupClose" class="icon-close" type="button" aria-label="關閉">×</button>
+      </div>
+
+      <div class="modal-body">
+        <div class="field-group">
+          <div class="field-label">遊戲模式</div>
+          <div class="mode-grid">
+            <label class="mode-option">
+              <input type="radio" name="gameMode" value="spinner" checked />
+              <span class="mode-box">
+                <strong>經典轉盤模式</strong>
+                <small>還原實體玩具，先轉盤再敲指定顏色冰塊</small>
+              </span>
+            </label>
+            <label class="mode-option">
+              <input type="radio" name="gameMode" value="free" />
+              <span class="mode-box">
+                <strong>自由策略模式</strong>
+                <small>每回合任敲 1 塊，純粹結構心理博弈</small>
+              </span>
+            </label>
+          </div>
+        </div>
+
+        <div class="field-group">
+          <div class="field-label">玩家人數</div>
+          <div class="count-row">
+            <button class="count-btn is-selected" data-count="2" type="button">2 人</button>
+            <button class="count-btn" data-count="3" type="button">3 人</button>
+            <button class="count-btn" data-count="4" type="button">4 人</button>
+          </div>
+        </div>
+
+        <div class="field-group">
+          <div class="field-label">玩家名單與 AI 設定</div>
+          <div id="playerSlots" class="setup-slots"></div>
+        </div>
+      </div>
+
+      <div class="modal-foot">
+        <button id="btnStartMatch" class="toy-btn toy-btn-primary toy-btn-lg" type="button">開始新對戰！</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Rules Modal -->
+  <div id="rulesModal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="rulesTitle">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2 id="rulesTitle">MINI TRAP GAME 遊戲規則</h2>
+        <button id="rulesClose" class="icon-close" type="button" aria-label="關閉">×</button>
+      </div>
+      <div class="modal-body rules-body">
+        <ol class="rules-list">
+          <li><strong>輪流轉盤：</strong>輪到你時，點擊轉盤（或按空白鍵）決定本回合要敲掉的冰塊顏色（粉紅、白色、粉 + 白、任選，或幸運跳過）。</li>
+          <li><strong>敲擊冰塊：</strong>點擊盤面上發亮的可敲冰塊，粉紅小槌就會敲落冰塊。小狗站立的正中央冰塊不可直接敲擊。</li>
+          <li><strong>真實物理連帶掉落：</strong>內圈冰塊依靠相鄰摩擦力與外框支撐。失去支撐的孤島或懸空冰塊會立刻連帶塌陷！</li>
+          <li><strong>勝負判定：</strong>讓中央小狗失去平衡掉入陷阱的玩家落敗，其餘倖存玩家獲勝！</li>
+        </ol>
+      </div>
+      <div class="modal-foot">
+        <button id="rulesOk" class="toy-btn toy-btn-primary" type="button">我知道了</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Game Over Modal -->
+  <div id="gameOverModal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="gameOverTitle">
+    <div class="modal-card gameover-card">
+      <div id="gameOverBadge" class="gameover-badge">陷阱觸發！</div>
+      <h2 id="gameOverTitle" class="gameover-title">玩家 1 讓小狗掉下去了！</h2>
+      <p id="gameOverSub" class="gameover-sub">本局勝出者：小狗電腦</p>
+      <div id="gameOverStats" class="gameover-stats"></div>
+      <div class="modal-foot modal-foot-split">
+        <button id="btnChangeSetup" class="toy-btn" type="button">更改設定</button>
+        <button id="btnRematch" class="toy-btn toy-btn-primary" type="button">再玩一局！</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./js/game.js"></script>
+</body>
+</html>
