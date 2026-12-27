@@ -17,6 +17,23 @@ export class CanvasStageHost {
     this.mounted = false;
     this.resizeObserver = null;
     this._boundListeners = [];
+    this._timers = new Set();
+  }
+
+  schedule(fn, ms) {
+    const id = setTimeout(() => {
+      this._timers.delete(id);
+      if (this.mounted) fn();
+    }, ms);
+    this._timers.add(id);
+    return id;
+  }
+
+  clearTimers() {
+    for (const id of this._timers) {
+      clearTimeout(id);
+    }
+    this._timers.clear();
   }
 
   mount() {
@@ -79,6 +96,7 @@ export class CanvasStageHost {
 
   unmount() {
     this.mounted = false;
+    this.clearTimers();
     if (this.rafId !== null) {
       cancelAnimationFrame(this.rafId);
       this.rafId = null;

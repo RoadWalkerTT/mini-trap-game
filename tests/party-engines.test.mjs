@@ -3,35 +3,53 @@ import assert from 'node:assert/strict';
 
 import {
   createJengaState,
+  getOpenTopSlots,
   pullJengaBlock,
   evaluateJengaStability,
   chooseJengaAIMove,
+} from '../js/engines/jenga-engine.js';
+
+import {
   createArkState,
   placeArkAnimal,
   chooseArkAIMove,
+} from '../js/engines/noahs-ark-engine.js';
+
+import {
   createAppleTreeState,
   placeTreePiece,
   chooseTreeAIMove,
+} from '../js/engines/apple-tree-engine.js';
+
+import {
   createRhinoState,
   buildRhinoFloor,
   chooseRhinoAIMove,
-} from '../js/engines/balance-engines.js';
+} from '../js/engines/rhino-hero-engine.js';
 
 import {
   PIRATE_SLOT_COUNT,
   createPirateState,
   stabPirateSlot,
   choosePirateAIMove,
+} from '../js/engines/pirate-engine.js';
+
+import {
   CROC_TOOTH_COUNT,
   createCrocState,
   pressCrocTooth,
   chooseCrocAIMove,
+} from '../js/engines/croc-engine.js';
+
+import {
   createBeansState,
   dropBeans,
   chooseBeansAIMove,
-} from '../js/engines/trigger-engines.js';
+} from '../js/engines/beans-engine.js';
 
 import {
+  CAMPUS_W,
+  CAMPUS_H,
   CAMPUS_WALLS,
   PENGUIN_R,
   createIcecoolState,
@@ -51,9 +69,14 @@ function seededRng(seed = 101) {
 
 test('Jenga: pulling center block is safe; emptying an entire layer collapses tower', () => {
   const jenga = createJengaState(10);
-  const r1 = pullJengaBlock(jenga, 2, 1);
+  assert.deepEqual(getOpenTopSlots(jenga), [0, 1, 2]);
+
+  const r1 = pullJengaBlock(jenga, 2, 1, 2);
   assert.equal(r1.ok, true);
   assert.equal(r1.collapsed, false);
+  assert.equal(r1.placedSlot, 2);
+  assert.equal(r1.placedLevel, 10);
+  assert.deepEqual(getOpenTopSlots(jenga), [0, 1]);
   assert.equal(evaluateJengaStability(jenga).stable, true);
 
   // Pull remaining two side blocks from layer 2 -> must collapse!
@@ -68,7 +91,21 @@ test('Jenga: pulling center block is safe; emptying an entire layer collapses to
   const fresh = createJengaState(10);
   const aiMove = chooseJengaAIMove(fresh, 'smart', seededRng(7));
   assert.ok(aiMove);
-  assert.equal(pullJengaBlock(fresh, aiMove.level, aiMove.slot).collapsed, false);
+  assert.equal(pullJengaBlock(fresh, aiMove.level, aiMove.slot, aiMove.stackSlot).collapsed, false);
+});
+
+test('Jenga stress: 20 sequential AI pulls terminate cleanly without NaN or crashes', () => {
+  const rng = seededRng(2026);
+  const jenga = createJengaState(11);
+  for (let turn = 0; turn < 20 && !jenga.collapsed; turn++) {
+    const move = chooseJengaAIMove(jenga, 'smart', rng);
+    assert.ok(move, `AI must find a move on turn ${turn}`);
+    const res = pullJengaBlock(jenga, move.level, move.slot, move.stackSlot);
+    assert.equal(res.ok, true);
+    assert.ok(Number.isFinite(res.evaluation.stability));
+    assert.ok(Number.isFinite(res.evaluation.sway));
+  }
+  assert.ok(jenga.pulledCount >= 5);
 });
 
 test("Noah's Ark: balanced placement keeps ark afloat; extreme one-sided stacking tips it", () => {
@@ -76,12 +113,10 @@ test("Noah's Ark: balanced placement keeps ark afloat; extreme one-sided stackin
   assert.equal(ark.deck.length, 15);
   assert.ok(ark.currentCard);
 
-  // Place first animal right in the center -> guaranteed safe
   const centerRes = placeArkAnimal(ark, 0);
   assert.equal(centerRes.ok, true);
   assert.equal(centerRes.spilled, false);
 
-  // Stack heavy animals all on far right edge (+0.9) until ark tips
   let tipped = false;
   for (let i = 0; i < 12 && !tipped; i++) {
     const res = placeArkAnimal(ark, 0.9);
@@ -89,20 +124,51 @@ test("Noah's Ark: balanced placement keeps ark afloat; extreme one-sided stackin
   }
   assert.equal(tipped, true);
 
-  // AI picks a safe counter-balance spot
   const ark2 = createArkState(seededRng(99));
   placeArkAnimal(ark2, 0.7);
   const aiX = chooseArkAIMove(ark2, 'smart', seededRng(3));
   assert.ok(aiX < 0.2, `Expected AI to counter-balance left/center, got ${aiX}`);
 });
 
+test("Noah's Ark advanced: spilling recovers fallen animals into player hand and emptying hand wins", () => {
+  const ark = createArkState(seededRng(55), { ruleMode: 'advanced', playerCount: 2 });
+  assert.equal(ark.hands[0].length, 4);
+  assert.equal(ark.hands[1].length, 4);
+
+  // Deliberately overload right side with player 0's hand until spill occurs
+  let spilled = false;
+  for (let i = 0; i < 4; i++) {
+    const res = placeArkAnimal(ark, 0.92, 0);
+    assert.equal(res.ok, true);
+    if (res.spilled) {
+      spilled = true;
+      assert.ok(res.recoveredCount >= 1);
+      assert.equal(ark.spilled, false, 'Advanced mode must keep game alive after recovery');
+      assert.equal(res.physics.spilled, false, 'Ark must be stable after recovering fallen animals');
+      break;
+    }
+  }
+  assert.equal(spilled, true);
+
+  // Player 1 safely places all 4 cards near center -> empties hand and wins!
+  const arkWin = createArkState(seededRng(77), { ruleMode: 'advanced', playerCount: 2 });
+  let won = false;
+  for (let i = 0; i < 4; i++) {
+    const x = chooseArkAIMove(arkWin, 'smart', seededRng(77 + i), 1);
+    const res = placeArkAnimal(arkWin, x, 1);
+    assert.equal(res.ok, true);
+    assert.equal(res.spilled, false);
+    if (res.handEmpty) won = true;
+  }
+  assert.equal(won, true);
+  assert.equal(arkWin.hands[1].length, 0);
+});
+
 test('Arbos Apfel: placing apples only on one side tips the rocking tree', () => {
   const tree = createAppleTreeState();
-  // Place balanced pair on lower left & right -> safe
   assert.equal(placeTreePiece(tree, 0, 'leaf').collapsed, false);
   assert.equal(placeTreePiece(tree, 3, 'leaf').collapsed, false);
 
-  // Pile heavy apples strictly on the right branches -> tips!
   let collapsed = false;
   for (const id of [2, 6, 7, 10, 11, 13]) {
     const res = placeTreePiece(tree, id, 'apple');
@@ -113,13 +179,47 @@ test('Arbos Apfel: placing apples only on one side tips the rocking tree', () =>
   }
   assert.equal(collapsed, true);
 
-  // AI selects a valid open socket
   const tree2 = createAppleTreeState();
   const move = chooseTreeAIMove(tree2, 'smart', seededRng(5));
   assert.ok(move && typeof move.socketId === 'number');
 });
 
-test('Rhino Hero: builds floors, climbs Rhino, and collapses if stacked heavily off-center', () => {
+test('Arbos Apfel advanced: basket-recovery recovers fallen pieces and emptying basket wins', () => {
+  const tree = createAppleTreeState({ ruleMode: 'advanced', playerCount: 2 });
+  assert.deepEqual(tree.baskets[0], { apple: 2, leaf: 2 });
+
+  // Balanced placements empty player 0's basket (2 apples + 2 leaves)
+  const moves = [
+    [0, 'apple'],
+    [3, 'apple'],
+    [1, 'leaf'],
+    [2, 'leaf'],
+  ];
+  let finalRes = null;
+  for (const [sid, kind] of moves) {
+    finalRes = placeTreePiece(tree, sid, kind, 0);
+    assert.equal(finalRes.ok, true);
+    assert.equal(finalRes.collapsed, false);
+  }
+  assert.equal(finalRes.basketEmpty, true);
+
+  // Overload one side to force recovery
+  const tree2 = createAppleTreeState({ ruleMode: 'advanced', playerCount: 2 });
+  tree2.baskets[0] = { apple: 5, leaf: 2 };
+  let recovered = 0;
+  for (const sid of [3, 7, 11, 13, 6]) {
+    const res = placeTreePiece(tree2, sid, 'apple', 0);
+    if (res.collapsed) {
+      recovered = res.recoveredCount;
+      assert.equal(tree2.collapsed, false, 'Advanced tree recovers instead of ending round');
+      assert.equal(res.physics.collapsed, false, 'Tree must be stable after shaking off pieces');
+      break;
+    }
+  }
+  assert.ok(recovered >= 1);
+});
+
+test('Rhino Hero: builds floors, climbs Rhino, collapses off-center, and supports advanced special cards', () => {
   const rhino = createRhinoState(seededRng(12));
   const first = buildRhinoFloor(rhino, 0);
   assert.equal(first.ok, true);
@@ -132,9 +232,22 @@ test('Rhino Hero: builds floors, climbs Rhino, and collapses if stacked heavily 
   }
   assert.equal(collapsed, true);
 
-  const rhino2 = createRhinoState(seededRng(19));
-  const aiOffset = chooseRhinoAIMove(rhino2, 'smart', seededRng(2));
-  assert.ok([-0.5, 0, 0.5].includes(aiOffset));
+  // Advanced mode: special effects appear and 20-floor stress test stays finite
+  const seenEffects = new Set();
+  const rng = seededRng(314);
+  const adv = createRhinoState(rng, { ruleMode: 'advanced' });
+  for (let i = 0; i < 20 && !adv.collapsed; i++) {
+    seenEffects.add(adv.nextCard.effect);
+    const offset = chooseRhinoAIMove(adv, 'smart', rng);
+    const r = buildRhinoFloor(adv, offset);
+    assert.equal(r.ok, true);
+    assert.ok(Number.isFinite(r.evaluation.stability));
+    assert.ok(Number.isFinite(r.evaluation.totalStress));
+  }
+  assert.ok(
+    seenEffects.has('reverse') || seenEffects.has('skip') || seenEffects.has('extra_turn'),
+    `Expected advanced special card effects in 20 draws, saw ${[...seenEffects].join(',')}`
+  );
 });
 
 test('Pop-up Pirate: exact hidden trigger pops once within 16 stabs', () => {
@@ -187,7 +300,6 @@ test("Don't Spill the Beans: dropping beans off-center eventually tips the pot",
 test('ICECOOL: flick moves penguin, high-power flick jumps walls, and collects fish', () => {
   const state = createIcecoolState(2);
   const p0 = state.penguins[0];
-  // Aim directly at first fish (120, 140) from spawn (74, 86)
   const flick = flickPenguin(state, 0, 46, 54);
   assert.equal(flick.ok, true);
   assert.equal(flick.jumped, false);
@@ -201,14 +313,52 @@ test('ICECOOL: flick moves penguin, high-power flick jumps walls, and collects f
   assert.ok(collected >= 1, 'Penguin should slide into and collect target fish');
   assert.ok(p0.score >= 1);
 
-  // Full-power flick triggers jump arc (z > 0)
   const highFlick = flickPenguin(state, 1, -150, -40);
   assert.equal(highFlick.jumped, true);
   assert.ok(state.penguins[1].z > 0);
 
-  // AI produces a valid aim vector
   const aim = chooseIcecoolAIMove(state, 1, 'smart', seededRng(4));
   assert.ok(Math.hypot(aim.dx, aim.dy) >= 20);
+});
+
+test('ICECOOL advanced: Hall Monitor catcher tags runner and wins when all runners arrested', () => {
+  const state = createIcecoolState(2, { ruleMode: 'advanced', catcherIdx: 0 });
+  assert.equal(state.penguins[0].role, 'catcher');
+  assert.equal(state.penguins[1].role, 'runner');
+
+  // Position runner directly ahead of catcher for clean collision test
+  state.penguins[0].x = 120;
+  state.penguins[0].y = 120;
+  state.penguins[1].x = 185;
+  state.penguins[1].y = 120;
+
+  flickPenguin(state, 0, 90, 0);
+  let tagged = [];
+  for (let frame = 0; frame < 120; frame++) {
+    const step = stepIcecoolPhysics(state, 1 / 60, 0);
+    tagged.push(...step.taggedPlayers);
+    if (!step.moving) break;
+  }
+
+  assert.deepEqual(tagged, [1]);
+  assert.equal(state.penguins[1].tagged, true);
+  assert.deepEqual(state.winnerIndices, [0]);
+});
+
+test('ICECOOL stress: high-speed corner flicks keep penguin strictly inside campus bounds', () => {
+  const state = createIcecoolState(2);
+  for (let shot = 0; shot < 10; shot++) {
+    const angle = shot * 0.7;
+    flickPenguin(state, 0, Math.cos(angle) * 200, Math.sin(angle) * 200);
+    for (let f = 0; f < 180; f++) {
+      const step = stepIcecoolPhysics(state, 1 / 60, 0);
+      const p = state.penguins[0];
+      assert.ok(Number.isFinite(p.x) && Number.isFinite(p.y));
+      assert.ok(p.x >= 18 + PENGUIN_R - 0.1 && p.x <= CAMPUS_W - 18 - PENGUIN_R + 0.1);
+      assert.ok(p.y >= 18 + PENGUIN_R - 0.1 && p.y <= CAMPUS_H - 18 - PENGUIN_R + 0.1);
+      if (!step.moving) break;
+    }
+  }
 });
 
 test('ICECOOL: penguin landing directly inside wall center is cleanly ejected (never stuck)', () => {

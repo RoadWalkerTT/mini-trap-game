@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="派對桌遊盒圖示">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ff8ec0"/>
+      <stop offset="100%" stop-color="#ec4b8e"/>
+    </linearGradient>
+  </defs>
+  <rect width="256" height="256" rx="56" fill="url(#bg)"/>
+  <polygon points="128,44 200,86 200,170 128,212 56,170 56,86" fill="#ffffff" stroke="#ffe4f0" stroke-width="8"/>
+  <polygon points="128,68 178,97 178,159 128,188 78,159 78,97" fill="#fbcfe2"/>
+  <circle cx="128" cy="126" r="30" fill="#ffffff" stroke="#ec4b8e" stroke-width="5"/>
+  <ellipse cx="90" cy="124" rx="18" ry="10" transform="rotate(-18 90 124)" fill="#ffffff" stroke="#ec4b8e" stroke-width="4"/>
+  <ellipse cx="166" cy="124" rx="18" ry="10" transform="rotate(18 166 124)" fill="#ffffff" stroke="#ec4b8e" stroke-width="4"/>
+  <circle cx="117" cy="122" r="4.5" fill="#38a3e8"/>
+  <circle cx="139" cy="122" r="4.5" fill="#38a3e8"/>
+  <ellipse cx="109" cy="132" rx="5" ry="3" fill="#ff72ab"/>
+  <ellipse cx="147" cy="132" rx="5" ry="3" fill="#ff72ab"/>
+</svg>

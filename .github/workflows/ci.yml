@@ -22,27 +22,57 @@ jobs:
         with:
           node-version: "22"
 
-      - name: Run unit tests
+      - name: Run unit and render smoke tests
         run: npm test
 
       - name: Verify JavaScript module syntax
         run: |
-          node --check js/physics.js
-          node --check js/audio.js
-          node --check js/renderer.js
-          node --check js/game.js
-          node --check js/engines/balance-engines.js
-          node --check js/engines/trigger-engines.js
-          node --check js/engines/icecool-engine.js
-          node --check js/games/canvas-base.js
-          node --check js/games/mini-trap-game.js
-          node --check js/games/balance-games.js
-          node --check js/games/trigger-games.js
-          node --check js/games/icecool-game.js
-          node --check scripts/privacy-check.mjs
+          for f in js/*.js js/engines/*.js js/games/*.js scripts/*.mjs tests/*.mjs sw.js; do
+            node --check "$f"
+          done
+
+      - name: Verify Service Worker assets, DOM IDs, and CSP inline-style rule
+        run: |
+          node -e "
+          import('node:fs').then((fs) => {
+            const sw = fs.readFileSync('sw.js', 'utf8');
+            const assets = [...sw.matchAll(/'(\.\/[^']+)'/g)].map((m) => m[1]).filter((a) => a !== './');
+            const missing = assets.filter((a) => !fs.existsSync(a));
+            if (missing.length) { console.error('Missing SW assets:', missing); process.exit(1); }
+
+            const html = fs.readFileSync('index.html', 'utf8');
+            const gameJs = fs.readFileSync('js/game.js', 'utf8');
+            const ids = [...gameJs.matchAll(/getElementById\('([^']+)'\)/g)].map((m) => m[1]);
+            const missingIds = ids.filter((id) => !html.includes('id=\"' + id + '\"'));
+            if (missingIds.length) { console.error('Missing DOM IDs:', missingIds); process.exit(1); }
+
+            const inlineStyles = (html.match(/\sstyle=/g) || []).length;
+            if (inlineStyles > 0) { console.error('Inline HTML style attributes found:', inlineStyles); process.exit(1); }
+            console.log('Integrity check passed:', assets.length, 'SW assets,', ids.length, 'DOM IDs, 0 inline styles.');
+          });
+          "
 
       - name: Run privacy check canary self-test
         run: npm run privacy-self-test
 
       - name: Run privacy and history metadata check
         run: npm run privacy-check
+
+  browser-e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+
+      - name: Install Playwright Chromium
+        run: |
+          npm install --no-save playwright
+          npx playwright install --with-deps chromium
+
+      - name: Run Headless Chromium E2E tests
+        run: node tests/e2e.mjs

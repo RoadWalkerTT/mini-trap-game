@@ -3,7 +3,10 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#ec4b8e" />
   <title>MINI TRAP GAME — 9 合 1 派對桌遊網頁版</title>
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" href="./assets/icon.svg" type="image/svg+xml" />
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
@@ -20,8 +23,10 @@
           <button id="btnQuick2P" class="switch-pill is-active" type="button" aria-pressed="true">雙人對決</button>
           <button id="btnQuickAI" class="switch-pill" type="button" aria-pressed="false">單人 AI</button>
         </div>
+        <button id="btnPartyCup" class="toy-btn toy-btn-cup" type="button">派對車輪戰</button>
         <button id="btnSetup" class="toy-btn toy-btn-primary" type="button">新局設定</button>
         <button id="btnRestart" class="toy-btn" type="button">重開本局</button>
+        <button id="btnFlip" class="toy-btn" type="button" aria-pressed="false">面對面翻轉：關</button>
         <button id="btnWobble" class="toy-btn" type="button" aria-pressed="true">晃動警示：開</button>
         <button id="btnSound" class="toy-btn" type="button" aria-pressed="true">音效：開</button>
         <button id="btnRules" class="toy-btn" type="button">規則說明</button>
@@ -32,6 +37,15 @@
     <section class="catalog-bar" aria-label="派對桌遊選單">
       <div id="categoryTabs" class="category-tabs" role="tablist" aria-label="遊戲分類"></div>
       <div id="gamePicker" class="game-picker" role="group" aria-label="選擇遊戲"></div>
+    </section>
+
+    <!-- Live Party Cup Tournament Banner (hidden outside Party Cup) -->
+    <section id="cupBanner" class="cup-banner" hidden aria-label="派對車輪戰計分列">
+      <div class="cup-banner-left">
+        <strong id="cupProgressText" class="cup-progress">派對車輪戰 · 第 1 / 3 戰</strong>
+        <div id="cupScoresStrip" class="cup-scores"></div>
+      </div>
+      <button id="btnExitCup" class="toy-btn toy-btn-sm" type="button">結束車輪戰</button>
     </section>
 
     <!-- Main Asymmetric Tabletop Workspace -->
@@ -46,8 +60,11 @@
               <div id="turnHint" class="turn-hint">點擊盤面上任意 1 塊冰塊敲落</div>
             </div>
           </div>
-          <span id="turnActionPill" class="turn-action-pill">每回合敲 1 塊</span>
-          <button id="btnShowResult" class="toy-btn toy-btn-primary toy-btn-sm" type="button" hidden>查看結算／再戰</button>
+          <div class="turn-banner-right">
+            <button id="btnRuleMode" class="rule-mode-pill" type="button" aria-pressed="false" hidden>標準規則</button>
+            <span id="turnActionPill" class="turn-action-pill">每回合敲 1 塊</span>
+            <button id="btnShowResult" class="toy-btn toy-btn-primary toy-btn-sm" type="button" hidden>查看結算／再戰</button>
+          </div>
         </div>
 
         <div class="canvas-stage">
@@ -77,7 +94,7 @@
         <section class="dock-card" aria-label="玩家順位與戰績">
           <div class="card-header">
             <h2>玩家順位</h2>
-            <span class="sub-tag">2–4 人同樂</span>
+            <button id="btnResetWins" class="link-btn" type="button">歸零勝場</button>
           </div>
           <div id="playerList" class="player-list"></div>
         </section>
@@ -90,6 +107,23 @@
         </section>
       </aside>
     </main>
+  </div>
+
+  <!-- Party Cup Setup Modal -->
+  <div id="cupModal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="cupTitle">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2 id="cupTitle">派對車輪戰（Party Cup）</h2>
+        <button id="cupClose" class="icon-close" type="button" aria-label="關閉">×</button>
+      </div>
+      <div class="modal-body">
+        <p class="cup-desc">從 9 款經典桌遊中隨機抽出不重複賽程，每局勝出得 1 分，最終統計總冠軍！</p>
+        <div class="cup-choices">
+          <button id="btnStartCup3" class="toy-btn toy-btn-primary toy-btn-lg" type="button" data-autofocus>快節奏 3 戰制</button>
+          <button id="btnStartCup5" class="toy-btn toy-btn-lg" type="button">完整 5 戰制</button>
+        </div>
+      </div>
+    </div>
   </div>
 
   <!-- Setup Modal -->
@@ -116,8 +150,9 @@
         </div>
       </div>
 
-      <div class="modal-foot">
-        <button id="btnStartMatch" class="toy-btn toy-btn-primary toy-btn-lg" type="button" data-autofocus>開始新對戰！</button>
+      <div class="modal-foot modal-foot-split">
+        <button id="btnClearStorage" class="toy-btn" type="button">清除本機紀錄</button>
+        <button id="btnStartMatch" class="toy-btn toy-btn-primary" type="button" data-autofocus>開始新對戰！</button>
       </div>
     </div>
   </div>
@@ -142,7 +177,7 @@
   <div id="gameOverModal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="gameOverTitle">
     <div class="modal-card gameover-card">
       <div class="gameover-top">
-        <div id="gameOverBadge" class="gameover-badge">陷阱觸發！</div>
+        <div id="gameOverBadge" class="gameover-badge">結算</div>
         <button id="gameOverClose" class="icon-close" type="button" aria-label="關閉檢視盤面">×</button>
       </div>
       <h2 id="gameOverTitle" class="gameover-title">玩家 1 觸發失敗！</h2>

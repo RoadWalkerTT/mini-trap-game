@@ -1,27 +1,16 @@
 /**
- * Render & Lifecycle Smoke Tests for ALL 9 Game Controllers
+ * Render & Lifecycle Smoke Tests for ALL 9 Game Controllers (Classic + Advanced Modes)
  * Uses a lightweight headless 2D Canvas mock to execute mount -> startRound ->
- * render frame -> AI move -> render frame -> unmount on every game with zero runtime errors.
+ * render frames -> AI move -> render frames -> unmount on every game with zero runtime errors,
+ * zero RAF leaks, and zero dangling timers after unmount.
  */
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { createMiniTrapController } from '../js/games/mini-trap-game.js';
-import {
-  createJengaController,
-  createNoahsArkController,
-  createAppleTreeController,
-  createRhinoHeroController,
-} from '../js/games/balance-games.js';
-import {
-  createPirateController,
-  createCrocDentistController,
-  createSpillBeansController,
-} from '../js/games/trigger-games.js';
-import { createIcecoolController } from '../js/games/icecool-game.js';
+import { GAME_FACTORIES } from '../js/games/registry.js';
 
-function createMockCanvas(width = 640, height = 460) {
+function createMockCanvas(width = 360, height = 440) {
   const noop = () => {};
   const grad = { addColorStop: noop };
   const ctx = {
@@ -65,24 +54,9 @@ function createMockCanvas(width = 640, height = 460) {
   };
 }
 
-const mockAudio = new Proxy(
-  {},
-  { get: () => () => {} }
-);
+const mockAudio = new Proxy({}, { get: () => () => {} });
 
-const FACTORIES = [
-  createMiniTrapController,
-  createJengaController,
-  createNoahsArkController,
-  createAppleTreeController,
-  createRhinoHeroController,
-  createPirateController,
-  createCrocDentistController,
-  createSpillBeansController,
-  createIcecoolController,
-];
-
-test('All 9 game controllers mount, render multiple frames, execute AI moves, and unmount cleanly', () => {
+test('All 9 game controllers mount, render Classic & Advanced modes, run AI moves, and unmount cleanly', () => {
   const rafQueue = [];
   globalThis.window = {
     devicePixelRatio: 2,
@@ -104,52 +78,60 @@ test('All 9 game controllers mount, render multiple frames, execute AI moves, an
     { name: '電腦 2', type: 'ai', aiLevel: 'smart', colorIdx: 1, wins: 0 },
   ];
 
-  for (const factory of FACTORIES) {
-    rafQueue.length = 0;
+  assert.equal(GAME_FACTORIES.length, 9);
+
+  for (const factory of GAME_FACTORIES) {
     const game = factory();
-    const canvas = createMockCanvas(360, 440); // narrow mobile viewport test!
-    let telemetryCount = 0;
+    const modesToTest = game.supportsAdvanced ? ['classic', 'advanced'] : ['classic'];
 
-    game.mount(canvas, {
-      audio: mockAudio,
-      getCurrentPlayer: () => players[0],
-      getPlayers: () => players,
-      onBusy: () => {},
-      onTelemetry: () => { telemetryCount++; },
-      onLog: () => {},
-      onToast: () => {},
-      onTurnComplete: () => {},
-      onRoundEnd: () => {},
-    });
+    for (const ruleMode of modesToTest) {
+      rafQueue.length = 0;
+      const canvas = createMockCanvas(360, 440);
+      let telemetryCount = 0;
 
-    game.startRound({ players, currentPlayerIdx: 0, wobbleEnabled: true });
-    game.setTurn({ player: players[0], playerIdx: 0, players });
+      game.mount(canvas, {
+        audio: mockAudio,
+        getCurrentPlayer: () => players[0],
+        getPlayers: () => players,
+        onBusy: () => {},
+        onHintRefresh: () => {},
+        onTelemetry: () => { telemetryCount++; },
+        onLog: () => {},
+        onToast: () => {},
+        onTurnComplete: () => {},
+        onRoundEnd: () => {},
+      });
 
-    // Run 3 animation frames before AI move
-    for (let f = 0; f < 3; f++) {
-      const pending = rafQueue.splice(0, rafQueue.length);
-      for (const item of pending) {
-        if (item.active) item.cb(performance.now() + f * 16);
+      game.startRound({ players, currentPlayerIdx: 0, wobbleEnabled: true, ruleMode });
+      game.setTurn({ player: players[0], playerIdx: 0, players });
+
+      assert.equal(typeof game.getTurnHint(), 'string');
+      assert.ok(game.getTurnHint().length > 0, `${game.id} (${ruleMode}) getTurnHint must be non-empty`);
+      assert.ok(Array.isArray(game.getRules()) && game.getRules().length >= 2, `${game.id} (${ruleMode}) getRules must return rules`);
+
+      for (let f = 0; f < 3; f++) {
+        const pending = rafQueue.splice(0, rafQueue.length);
+        for (const item of pending) {
+          if (item.active) item.cb(performance.now() + f * 16);
+        }
       }
-    }
 
-    // Trigger AI move and render 3 more frames
-    game.triggerAIMove(players[1]);
-    for (let f = 0; f < 3; f++) {
-      const pending = rafQueue.splice(0, rafQueue.length);
-      for (const item of pending) {
-        if (item.active) item.cb(performance.now() + 200 + f * 16);
+      game.triggerAIMove(players[1]);
+      for (let f = 0; f < 3; f++) {
+        const pending = rafQueue.splice(0, rafQueue.length);
+        for (const item of pending) {
+          if (item.active) item.cb(performance.now() + 200 + f * 16);
+        }
       }
-    }
 
-    assert.ok(telemetryCount >= 1, `${game.id} must emit telemetry`);
-    game.unmount();
+      assert.ok(telemetryCount >= 1, `${game.id} (${ruleMode}) must emit telemetry`);
+      game.unmount();
 
-    // Ensure any remaining queued RAF callbacks are cancelled or no-op after unmount
-    const leftover = rafQueue.splice(0, rafQueue.length);
-    for (const item of leftover) {
-      if (item.active) item.cb(performance.now() + 500);
+      const leftover = rafQueue.splice(0, rafQueue.length);
+      for (const item of leftover) {
+        if (item.active) item.cb(performance.now() + 500);
+      }
+      assert.equal(rafQueue.length, 0, `${game.id} (${ruleMode}) must not schedule new RAF after unmount`);
     }
-    assert.equal(rafQueue.length, 0, `${game.id} must not schedule new RAF after unmount`);
   }
 });

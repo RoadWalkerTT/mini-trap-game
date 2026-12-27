@@ -47,15 +47,18 @@ const FISH_SPOTS = [
   { x: 400, y: 140 },
 ];
 
-export function createIcecoolState(playerCount = 2) {
+export function createIcecoolState(playerCount = 2, { ruleMode = 'classic', catcherIdx = 0 } = {}) {
   const count = Math.max(2, Math.min(4, playerCount));
   const penguins = Array.from({ length: count }, (_, idx) => ({
     playerIdx: idx,
+    role: ruleMode === 'advanced' ? (idx === catcherIdx ? 'catcher' : 'runner') : 'racer',
+    tagged: false,
     x: SPAWN_POINTS[idx].x,
     y: SPAWN_POINTS[idx].y,
     vx: 0,
     vy: 0,
-    z: 0,       // jump height (> 8 clears jumpable interior classroom walls!)
+    facing: idx % 2 === 0 ? 0 : Math.PI,
+    z: 0,
     vz: 0,
     spin: 0,
     score: 0,
@@ -69,12 +72,15 @@ export function createIcecoolState(playerCount = 2) {
   }));
 
   return {
+    ruleMode,
+    catcherIdx: ruleMode === 'advanced' ? catcherIdx : -1,
     penguins,
     fish,
     moving: false,
     winnerIdx: null,
     winnerIndices: [],
     lastCollectedCount: 0,
+    lastTaggedPlayers: [],
   };
 }
 
@@ -105,21 +111,24 @@ export function flickPenguin(state, playerIdx, dx, dy) {
 
   state.moving = true;
   state.lastCollectedCount = 0;
+  state.lastTaggedPlayers = [];
+  p.facing = Math.atan2(dy, dx);
   return { ok: true, power, jumped };
 }
 
 /**
  * Step 2D ice physics forward by `dt` seconds.
- * Returns { moving, collectedFishIds, bumpedPlayers, winnerIdx }.
+ * Returns { moving, collectedFishIds, bumpedPlayers, taggedPlayers, wallHits, winnerIdx, winnerIndices }.
  */
 export function stepIcecoolPhysics(state, dt, activePlayerIdx) {
   const pad = 18;
   const collectedFishIds = [];
   const bumpedPlayers = [];
+  const taggedPlayers = [];
+  const wallHits = [];
   let anyMoving = false;
 
   for (const p of state.penguins) {
-    // Vertical jump arc
     if (p.z > 0 || p.vz > 0) {
       p.z += p.vz * dt;
       p.vz -= 780 * dt;
@@ -132,30 +141,37 @@ export function stepIcecoolPhysics(state, dt, activePlayerIdx) {
     p.x += p.vx * dt;
     p.y += p.vy * dt;
 
-    // Outer box boundary collisions (always solid even when jumping)
+    if (Math.hypot(p.vx, p.vy) > 18) {
+      p.facing = Math.atan2(p.vy, p.vx);
+    }
+
     if (p.x < pad + PENGUIN_R) {
       p.x = pad + PENGUIN_R;
       p.vx = Math.abs(p.vx) * 0.78;
+      wallHits.push({ x: p.x, y: p.y });
     } else if (p.x > CAMPUS_W - pad - PENGUIN_R) {
       p.x = CAMPUS_W - pad - PENGUIN_R;
       p.vx = -Math.abs(p.vx) * 0.78;
+      wallHits.push({ x: p.x, y: p.y });
     }
     if (p.y < pad + PENGUIN_R) {
       p.y = pad + PENGUIN_R;
       p.vy = Math.abs(p.vy) * 0.78;
+      wallHits.push({ x: p.x, y: p.y });
     } else if (p.y > CAMPUS_H - pad - PENGUIN_R) {
       p.y = CAMPUS_H - pad - PENGUIN_R;
       p.vy = -Math.abs(p.vy) * 0.78;
+      wallHits.push({ x: p.x, y: p.y });
     }
 
-    // Interior wall collisions (skipped if penguin is jumping high enough!)
     if (p.z < 10) {
       for (const wall of CAMPUS_WALLS) {
-        resolveCircleRect(p, wall);
+        if (resolveCircleRect(p, wall)) {
+          wallHits.push({ x: p.x, y: p.y });
+        }
       }
     }
 
-    // Smooth ice friction (slightly lower friction while sliding fast, settles cleanly)
     const damping = Math.pow(0.24, dt);
     p.vx *= damping;
     p.vy *= damping;
@@ -170,7 +186,6 @@ export function stepIcecoolPhysics(state, dt, activePlayerIdx) {
     }
   }
 
-  // Penguin-to-penguin elastic collisions
   for (let i = 0; i < state.penguins.length; i++) {
     for (let j = i + 1; j < state.penguins.length; j++) {
       const a = state.penguins[i];
@@ -199,13 +214,27 @@ export function stepIcecoolPhysics(state, dt, activePlayerIdx) {
           b.vy += impulse * ny;
           bumpedPlayers.push([i, j]);
         }
+
+        // Hall Monitor tag rule in advanced mode
+        if (state.ruleMode === 'advanced') {
+          if (a.role === 'catcher' && b.role === 'runner' && !b.tagged) {
+            b.tagged = true;
+            a.score += 1;
+            taggedPlayers.push(b.playerIdx);
+            state.lastTaggedPlayers.push(b.playerIdx);
+          } else if (b.role === 'catcher' && a.role === 'runner' && !a.tagged) {
+            a.tagged = true;
+            b.score += 1;
+            taggedPlayers.push(a.playerIdx);
+            state.lastTaggedPlayers.push(a.playerIdx);
+          }
+        }
       }
     }
   }
 
-  // Fish pickup by active player (or any moving penguin that passes through)
   for (const p of state.penguins) {
-    if (p.z > 16) continue;
+    if (p.z > 16 || p.role === 'catcher' || p.tagged) continue;
     for (const f of state.fish) {
       if (f.collected) continue;
       if (Math.hypot(p.x - f.x, p.y - f.y) <= PENGUIN_R + FISH_R) {
@@ -221,23 +250,46 @@ export function stepIcecoolPhysics(state, dt, activePlayerIdx) {
 
   state.moving = anyMoving;
 
-  // Win check: first to WIN_SCORE OR all fish collected (supports ties fairly)
-  const allCollected = state.fish.every((f) => f.collected);
-  const reachedTarget = state.penguins.filter((p) => p.score >= WIN_SCORE);
-  if (reachedTarget.length > 0) {
-    const maxScore = Math.max(...reachedTarget.map((p) => p.score));
-    state.winnerIndices = reachedTarget.filter((p) => p.score === maxScore).map((p) => p.playerIdx);
-    state.winnerIdx = state.winnerIndices[0];
-  } else if (allCollected && !anyMoving) {
-    const maxScore = Math.max(...state.penguins.map((p) => p.score));
-    state.winnerIndices = state.penguins.filter((p) => p.score === maxScore).map((p) => p.playerIdx);
-    state.winnerIdx = state.winnerIndices[0];
+  // Win check
+  if (state.ruleMode === 'advanced') {
+    const runners = state.penguins.filter((p) => p.role === 'runner');
+    const allTagged = runners.length > 0 && runners.every((r) => r.tagged);
+    const runnerTarget = 4;
+    const escapedWinner = runners.filter((r) => r.score >= runnerTarget);
+    const allCollected = state.fish.every((f) => f.collected);
+
+    if (allTagged) {
+      state.winnerIndices = [state.catcherIdx];
+      state.winnerIdx = state.catcherIdx;
+    } else if (escapedWinner.length > 0) {
+      const top = Math.max(...escapedWinner.map((r) => r.score));
+      state.winnerIndices = escapedWinner.filter((r) => r.score === top).map((r) => r.playerIdx);
+      state.winnerIdx = state.winnerIndices[0];
+    } else if (allCollected && !anyMoving) {
+      const top = Math.max(...runners.map((r) => r.score));
+      state.winnerIndices = runners.filter((r) => r.score === top).map((r) => r.playerIdx);
+      state.winnerIdx = state.winnerIndices[0];
+    }
+  } else {
+    const allCollected = state.fish.every((f) => f.collected);
+    const reachedTarget = state.penguins.filter((p) => p.score >= WIN_SCORE);
+    if (reachedTarget.length > 0) {
+      const maxScore = Math.max(...reachedTarget.map((p) => p.score));
+      state.winnerIndices = reachedTarget.filter((p) => p.score === maxScore).map((p) => p.playerIdx);
+      state.winnerIdx = state.winnerIndices[0];
+    } else if (allCollected && !anyMoving) {
+      const maxScore = Math.max(...state.penguins.map((p) => p.score));
+      state.winnerIndices = state.penguins.filter((p) => p.score === maxScore).map((p) => p.playerIdx);
+      state.winnerIdx = state.winnerIndices[0];
+    }
   }
 
   return {
     moving: anyMoving,
     collectedFishIds,
     bumpedPlayers,
+    taggedPlayers,
+    wallHits,
     winnerIdx: state.winnerIdx,
     winnerIndices: state.winnerIndices,
   };
@@ -250,10 +302,8 @@ export function resolveCircleRect(circle, rect) {
   const dy = circle.y - closestY;
   const distSq = dx * dx + dy * dy;
 
-  if (distSq >= PENGUIN_R * PENGUIN_R) return;
+  if (distSq >= PENGUIN_R * PENGUIN_R) return false;
 
-  // Center strictly inside rectangle (e.g. landing directly on top of a wall after a jump):
-  // eject cleanly along the shortest axis so penguin never gets trapped inside a wall!
   if (distSq === 0) {
     const distLeft = circle.x - rect.x;
     const distRight = rect.x + rect.w - circle.x;
@@ -274,7 +324,7 @@ export function resolveCircleRect(circle, rect) {
       circle.y = rect.y + rect.h + PENGUIN_R;
       circle.vy = Math.abs(circle.vy) * 0.75;
     }
-    return;
+    return true;
   }
 
   const dist = Math.sqrt(distSq);
@@ -290,25 +340,29 @@ export function resolveCircleRect(circle, rect) {
     circle.vx -= 1.76 * dot * nx;
     circle.vy -= 1.76 * dot * ny;
   }
+  return true;
 }
 
-/**
- * Choose a smart flick vector for AI aimed at the closest uncollected fish (with slight human jitter).
- */
 export function chooseIcecoolAIMove(state, playerIdx, difficulty = 'smart', rng = Math.random) {
   const p = state.penguins[playerIdx];
-  const openFish = state.fish.filter((f) => !f.collected);
-  if (!p || openFish.length === 0) return { dx: 80, dy: 0 };
+  if (!p) return { dx: 80, dy: 0 };
 
-  openFish.sort((a, b) => Math.hypot(a.x - p.x, a.y - p.y) - Math.hypot(b.x - p.x, b.y - p.y));
+  let targets = [];
+  if (p.role === 'catcher') {
+    targets = state.penguins.filter((other) => other.role === 'runner' && !other.tagged);
+  } else {
+    targets = state.fish.filter((f) => !f.collected);
+  }
+  if (targets.length === 0) return { dx: 80, dy: 0 };
+
+  targets.sort((a, b) => Math.hypot(a.x - p.x, a.y - p.y) - Math.hypot(b.x - p.x, b.y - p.y));
   const target = difficulty === 'casual'
-    ? openFish[Math.floor(rng() * Math.min(3, openFish.length))]
-    : openFish[0];
+    ? targets[Math.floor(rng() * Math.min(3, targets.length))]
+    : targets[0];
 
   const dx = target.x - p.x;
   const dy = target.y - p.y;
   const dist = Math.hypot(dx, dy) || 1;
-  // Scale flick pull nicely so penguin slides right through the fish (or jumps if far)
   const pull = Math.max(48, Math.min(142, dist * 0.44));
   const spread = difficulty === 'casual' ? 0.28 : 0.09;
   const angle = Math.atan2(dy, dx) + (rng() - 0.5) * spread;

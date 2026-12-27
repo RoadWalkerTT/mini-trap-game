@@ -1,0 +1,18 @@
+{
+  "name": "派對桌遊盒 9 合 1 — MINI TRAP GAME",
+  "short_name": "派對桌遊盒",
+  "description": "9 合 1 經典實體桌遊網頁版（敲冰塊陷阱、疊疊樂、諾亞方舟、搖搖蘋果樹、超級犀牛、海盜桶、咬人鱷魚、別弄灑豆子、冰酷企鵝），支援離線與 2–4 人同機對決。",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#fff6fa",
+  "theme_color": "#ec4b8e",
+  "lang": "zh-Hant",
+  "icons": [
+    {
+      "src": "./assets/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

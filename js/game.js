@@ -1,75 +1,84 @@
 /**
  * Tabletop Party Toybox — Unified 9-Game Hub Controller
- * Coordinates 9 tabletop party games with shared 2-4 player roster, AI opponents,
- * fair first-turn rotation, synthesized toy audio, and accessible modals.
+ * Features:
+ * - 9 modular games across 3 categories
+ * - Local persistence (players, wins, preferences, per-game rule modes) with one-click clear
+ * - Party Cup (3-round / 5-round multi-game tournament)
+ * - Per-game Classic / Advanced rule mode toggle
+ * - Tabletop Flip mode for face-to-face 2-player phone play
+ * - Turn order modifiers (reverse, skip, extra turn) for Rhino Hero special cards
+ * - Offline PWA Service Worker registration
  */
 
 import { ToyAudio } from './audio.js';
-import { createMiniTrapController } from './games/mini-trap-game.js';
 import {
-  createJengaController,
-  createNoahsArkController,
-  createAppleTreeController,
-  createRhinoHeroController,
-} from './games/balance-games.js';
+  loadPersistedState,
+  savePersistedState,
+  clearPersistedState,
+  createDefaultPersistedState,
+} from './storage.js';
 import {
-  createPirateController,
-  createCrocDentistController,
-  createSpillBeansController,
-} from './games/trigger-games.js';
-import { createIcecoolController } from './games/icecool-game.js';
-
-const GAME_FACTORIES = [
-  createMiniTrapController,
-  createJengaController,
-  createNoahsArkController,
-  createAppleTreeController,
-  createRhinoHeroController,
-  createPirateController,
-  createCrocDentistController,
-  createSpillBeansController,
-  createIcecoolController,
-];
-
-const CATEGORIES = [
-  { id: 'all', label: '全部 9 款' },
-  { id: 'balance', label: '1. 抽積木／物理平衡' },
-  { id: 'trigger', label: '2. 輪流觸發機關' },
-  { id: 'flick', label: '3. 企鵝主題／手指彈射' },
-];
-
-const DEFAULT_CONFIG = {
-  players: [
-    { name: '玩家 1', type: 'human', aiLevel: 'smart', colorIdx: 0, wins: 0 },
-    { name: '玩家 2', type: 'human', aiLevel: 'smart', colorIdx: 1, wins: 0 },
-  ],
-};
+  createPartyCup,
+  getCurrentCupGameId,
+  recordCupRoundResult,
+} from './party-cup.js';
+import { GAME_FACTORIES, GAME_CATEGORIES } from './games/registry.js';
 
 class PartyToyboxHub {
   constructor() {
     this.audio = new ToyAudio();
-    this.config = structuredClone(DEFAULT_CONFIG);
-    this.wobbleEnabled = true;
+    const persisted = loadPersistedState();
+
+    this.config = { players: persisted.players };
+    this.audio.setEnabled(persisted.soundEnabled);
+    this.wobbleEnabled = persisted.wobbleEnabled;
+    this.tabletopFlip = persisted.tabletopFlip;
+    this.ruleModes = persisted.ruleModes || {};
 
     this.games = GAME_FACTORIES.map((fn) => fn());
     this.activeCategory = 'all';
     this.activeGame = null;
+    this.partyCup = null;
 
     this.starterIndex = 0;
     this.turnIndex = 0;
+    this.turnDir = 1; // +1 forward, -1 reversed
     this.turnCount = 1;
     this.phase = 'active'; // 'active' | 'busy' | 'gameover'
     this.logs = [];
     this.roundToken = 0;
+    this.turnToken = 0;
     this._lastFocusBeforeModal = null;
 
     this._cacheElements();
+    this._syncToggleLabels();
     this._bindUI();
     this._renderCategoryTabs();
 
     const hashId = window.location.hash.replace(/^#/, '');
-    const initialGame = this.games.find((g) => g.id === hashId) || this.games[0];
+    const initialGame =
+      this.games.find((g) => g.id === hashId) ||
+      this.games.find((g) => g.id === persisted.activeGameId) ||
+      this.games[0];
     this.selectGame(initialGame.id, { updateHash: false });
+    this._registerServiceWorker();
+  }
+
+  _registerServiceWorker() {
+    if ('serviceWorker' in navigator && window.location.protocol !== 'file:') {
+      navigator.serviceWorker.register('./sw.js').catch(() => {});
+    }
+  }
+
+  _persist() {
+    savePersistedState({
+      players: this.config.players,
+      soundEnabled: this.audio.enabled,
+      wobbleEnabled: this.wobbleEnabled,
+      tabletopFlip: this.tabletopFlip,
+      activeGameId: this.activeGame?.id || 'mini-trap',
+      ruleModes: this.ruleModes,
+    });
   }
 
   _cacheElements() {
@@ -79,12 +88,18 @@ class PartyToyboxHub {
       categoryTabs: document.getElementById('categoryTabs'),
       gamePicker: document.getElementById('gamePicker'),
 
+      cupBanner: document.getElementById('cupBanner'),
+      cupProgressText: document.getElementById('cupProgressText'),
+      cupScoresStrip: document.getElementById('cupScoresStrip'),
+      btnExitCup: document.getElementById('btnExitCup'),
+
       boardCanvas: document.getElementById('boardCanvas'),
       turnBanner: document.getElementById('turnBanner'),
       turnPlayerDot: document.getElementById('turnPlayerDot'),
       turnTitle: document.getElementById('turnTitle'),
       turnHint: document.getElementById('turnHint'),
       turnActionPill: document.getElementById('turnActionPill'),
+      btnRuleMode: document.getElementById('btnRuleMode'),
       btnShowResult: document.getElementById('btnShowResult'),
       stabilityLabel: document.getElementById('stabilityLabel'),
       stabilityValue: document.getElementById('stabilityValue'),
@@ -92,23 +107,33 @@ class PartyToyboxHub {
       stabilityTag: document.getElementById('stabilityTag'),
       counterStrip: document.getElementById('counterStrip'),
       playerList: document.getElementById('playerList'),
+      btnResetWins: document.getElementById('btnResetWins'),
       moveLog: document.getElementById('moveLog'),
       toast: document.getElementById('toast'),
 
       // Header buttons
       btnQuick2P: document.getElementById('btnQuick2P'),
       btnQuickAI: document.getElementById('btnQuickAI'),
+      btnPartyCup: document.getElementById('btnPartyCup'),
       btnSetup: document.getElementById('btnSetup'),
       btnRestart: document.getElementById('btnRestart'),
-      btnRules: document.getElementById('btnRules'),
-      btnSound: document.getElementById('btnSound'),
+      btnFlip: document.getElementById('btnFlip'),
       btnWobble: document.getElementById('btnWobble'),
+      btnSound: document.getElementById('btnSound'),
+      btnRules: document.getElementById('btnRules'),
+
+      // Party Cup modal
+      cupModal: document.getElementById('cupModal'),
+      cupClose: document.getElementById('cupClose'),
+      btnStartCup3: document.getElementById('btnStartCup3'),
+      btnStartCup5: document.getElementById('btnStartCup5'),
 
       // Setup modal
       setupModal: document.getElementById('setupModal'),
       setupClose: document.getElementById('setupClose'),
       playerCountBtns: document.querySelectorAll('.count-btn'),
       playerSlots: document.getElementById('playerSlots'),
+      btnClearStorage: document.getElementById('btnClearStorage'),
       btnStartMatch: document.getElementById('btnStartMatch'),
 
       // Rules modal
@@ -130,27 +155,72 @@ class PartyToyboxHub {
     };
   }
 
+  _syncToggleLabels() {
+    this.el.btnSound.setAttribute('aria-pressed', String(this.audio.enabled));
+    this.el.btnSound.textContent = this.audio.enabled ? '音效：開' : '音效：關';
+
+    this.el.btnWobble.setAttribute('aria-pressed', String(this.wobbleEnabled));
+    this.el.btnWobble.textContent = this.wobbleEnabled ? '晃動警示：開' : '晃動警示：關';
+
+    this.el.btnFlip.setAttribute('aria-pressed', String(this.tabletopFlip));
+    this.el.btnFlip.textContent = this.tabletopFlip ? '面對面翻轉：開' : '面對面翻轉：關';
+  }
+
   _bindUI() {
     this.el.btnQuick2P.addEventListener('click', () => this._applyQuickPreset('2p'));
     this.el.btnQuickAI.addEventListener('click', () => this._applyQuickPreset('ai'));
+
+    this.el.btnPartyCup.addEventListener('click', () => this._openModal(this.el.cupModal));
+    this.el.cupClose.addEventListener('click', () => this._closeModal(this.el.cupModal));
+    this.el.btnStartCup3.addEventListener('click', () => this._startPartyCup(3));
+    this.el.btnStartCup5.addEventListener('click', () => this._startPartyCup(5));
+    this.el.btnExitCup.addEventListener('click', () => {
+      this.partyCup = null;
+      this._renderCupBanner();
+      this.showToast('已結束派對車輪戰，回到自由選局。');
+    });
 
     this.el.btnRestart.addEventListener('click', () => {
       this.startNewRound({ rotateStarter: false });
       this.showToast(`已重新開始「${this.activeGame.name}」！`);
     });
 
+    this.el.btnResetWins.addEventListener('click', () => {
+      this.config.players.forEach((p) => { p.wins = 0; });
+      this._persist();
+      this._updateUI();
+      this.showToast('已將本機累計勝場歸零。');
+    });
+
     this.el.btnSound.addEventListener('click', () => {
-      const next = !this.audio.enabled;
-      this.audio.setEnabled(next);
-      this.el.btnSound.setAttribute('aria-pressed', String(next));
-      this.el.btnSound.textContent = next ? '音效：開' : '音效：關';
+      this.audio.setEnabled(!this.audio.enabled);
+      this._syncToggleLabels();
+      this._persist();
     });
 
     this.el.btnWobble.addEventListener('click', () => {
       this.wobbleEnabled = !this.wobbleEnabled;
-      this.el.btnWobble.setAttribute('aria-pressed', String(this.wobbleEnabled));
-      this.el.btnWobble.textContent = this.wobbleEnabled ? '晃動警示：開' : '晃動警示：關';
+      this._syncToggleLabels();
       if (this.activeGame) this.activeGame.setWobble(this.wobbleEnabled);
+      this._persist();
+    });
+
+    this.el.btnFlip.addEventListener('click', () => {
+      this.tabletopFlip = !this.tabletopFlip;
+      this._syncToggleLabels();
+      this._persist();
+      this._updateUI();
+      this.showToast(this.tabletopFlip ? '面對面翻轉已開啟（2 人輪流自動翻轉橫幅）' : '已關閉面對面翻轉');
+    });
+
+    this.el.btnRuleMode.addEventListener('click', () => {
+      if (!this.activeGame?.supportsAdvanced) return;
+      const cur = this.getActiveRuleMode();
+      const next = cur === 'advanced' ? 'classic' : 'advanced';
+      this.ruleModes[this.activeGame.id] = next;
+      this._persist();
+      this.startNewRound({ rotateStarter: false });
+      this.showToast(next === 'advanced' ? `已切換：${this.activeGame.advancedLabel}` : '已切換回：標準規則');
     });
 
     // Rules modal
@@ -172,6 +242,22 @@ class PartyToyboxHub {
       });
     });
 
+    this.el.btnClearStorage.addEventListener('click', () => {
+      clearPersistedState();
+      const def = createDefaultPersistedState();
+      this.config = { players: def.players };
+      this.audio.setEnabled(def.soundEnabled);
+      this.wobbleEnabled = def.wobbleEnabled;
+      this.tabletopFlip = def.tabletopFlip;
+      this.ruleModes = {};
+      this.partyCup = null;
+      this._syncToggleLabels();
+      this._renderCupBanner();
+      this._closeModal(this.el.setupModal);
+      this.startNewRound({ rotateStarter: false });
+      this.showToast('已清除所有本機紀錄並還原預設值。');
+    });
+
     this.el.btnStartMatch.addEventListener('click', () => this._applySetupAndStart());
 
     // Game over modal
@@ -179,6 +265,19 @@ class PartyToyboxHub {
     this.el.btnShowResult.addEventListener('click', () => this._openModal(this.el.gameOverModal));
     this.el.btnRematch.addEventListener('click', () => {
       this._closeModal(this.el.gameOverModal);
+      if (this.partyCup && this.partyCup.active) {
+        if (this.partyCup.finished) {
+          this.partyCup = null;
+          this._renderCupBanner();
+          this.startNewRound({ rotateStarter: true });
+        } else {
+          const nextId = getCurrentCupGameId(this.partyCup);
+          if (nextId) {
+            this.selectGame(nextId, { updateHash: true, keepCup: true, rotateStarter: true });
+          }
+        }
+        return;
+      }
       this.startNewRound({ rotateStarter: true });
     });
     this.el.btnChangeSetup.addEventListener('click', () => {
@@ -186,7 +285,7 @@ class PartyToyboxHub {
       this._openSetupModal();
     });
 
-    const allModals = [this.el.setupModal, this.el.rulesModal, this.el.gameOverModal];
+    const allModals = [this.el.setupModal, this.el.rulesModal, this.el.gameOverModal, this.el.cupModal];
     allModals.forEach((modal) => {
       modal.addEventListener('click', (e) => {
         if (e.target === modal) this._closeModal(modal);
@@ -216,8 +315,40 @@ class PartyToyboxHub {
     return this.config.players[this.turnIndex];
   }
 
+  getActiveRuleMode() {
+    if (!this.activeGame?.supportsAdvanced) return 'classic';
+    return this.ruleModes[this.activeGame.id] === 'advanced' ? 'advanced' : 'classic';
+  }
+
+  _startPartyCup(totalRounds) {
+    this._closeModal(this.el.cupModal);
+    const allIds = this.games.map((g) => g.id);
+    this.partyCup = createPartyCup(allIds, this.config.players, { totalRounds });
+    const firstGameId = getCurrentCupGameId(this.partyCup);
+    this._renderCupBanner();
+    this.selectGame(firstGameId, { updateHash: true, keepCup: true });
+    this.showToast(`派對車輪戰開打！共 ${totalRounds} 戰隨機精選桌遊！`);
+  }
+
+  _renderCupBanner() {
+    if (!this.partyCup || !this.partyCup.active) {
+      this.el.cupBanner.hidden = true;
+      return;
+    }
+    this.el.cupBanner.hidden = false;
+    const r = Math.min(this.partyCup.currentRound + 1, this.partyCup.totalRounds);
+    const statusText = this.partyCup.finished ? '已完賽' : `第 ${r} / ${this.partyCup.totalRounds} 戰`;
+    this.el.cupProgressText.textContent = `派對車輪戰 · ${statusText}`;
+    this.el.cupScoresStrip.innerHTML = this.config.players
+      .map(
+        (p, idx) =>
+          `<span class="cup-score-pill avatar-c${p.colorIdx ?? idx % 4}">${this._escapeHtml(p.name)} ${this.partyCup.scores[idx] || 0} 分</span>`
+      )
+      .join('');
+  }
+
   _renderCategoryTabs() {
-    this.el.categoryTabs.innerHTML = CATEGORIES.map((cat) => {
+    this.el.categoryTabs.innerHTML = GAME_CATEGORIES.map((cat) => {
       const active = cat.id === this.activeCategory;
       return `<button class="cat-tab ${active ? 'is-active' : ''}" type="button" data-cat="${cat.id}" aria-pressed="${active}">${this._escapeHtml(cat.label)}</button>`;
     }).join('');
@@ -260,9 +391,14 @@ class PartyToyboxHub {
     });
   }
 
-  selectGame(gameId, { updateHash = true } = {}) {
+  selectGame(gameId, { updateHash = true, keepCup = false, rotateStarter = false } = {}) {
     const nextGame = this.games.find((g) => g.id === gameId);
     if (!nextGame) return;
+
+    if (!keepCup && this.partyCup) {
+      this.partyCup = null;
+      this._renderCupBanner();
+    }
 
     this.roundToken++;
     if (this.activeGame) {
@@ -273,36 +409,53 @@ class PartyToyboxHub {
     this.el.brandTitle.textContent = nextGame.name;
     this.el.brandPill.textContent = `${nextGame.categoryLabel} · 2–4 PLAYERS`;
     this.el.turnActionPill.textContent = nextGame.badgeText;
-    document.title = `${nextGame.name} (${nextGame.englishName}) — 派對桌遊網頁版`;
+    document.title = `${nextGame.name} (${nextGame.englishName}) — 9 合 1 派對桌遊網頁版`;
 
     if (updateHash && window.location.hash !== `#${nextGame.id}`) {
       history.replaceState(null, '', `#${nextGame.id}`);
     }
 
     this._renderGamePicker();
+    this._persist();
 
-    // Mount active game onto the shared high-DPI canvas
     this.activeGame.mount(this.el.boardCanvas, {
       audio: this.audio,
       getCurrentPlayer: () => this.currentPlayer,
       getPlayers: () => this.config.players,
       onBusy: (flag) => {
-        if (this.phase === 'gameover') return;
+        if (this.activeGame !== nextGame || this.phase === 'gameover') return;
         this.phase = flag ? 'busy' : 'active';
         this._updateUI();
       },
-      onTelemetry: (data) => this._renderTelemetry(data),
+      onHintRefresh: () => {
+        if (this.activeGame !== nextGame) return;
+        this._updateUI();
+      },
+      onTelemetry: (data) => {
+        if (this.activeGame !== nextGame) return;
+        this._renderTelemetry(data);
+      },
       onLog: (msg) => {
+        if (this.activeGame !== nextGame) return;
         this._addLog(msg);
         this._renderLogs();
       },
-      onToast: (msg) => this.showToast(msg),
-      onTurnComplete: () => this._advanceTurn(),
-      onRoundEnd: (payload) => this._handleRoundEnd(payload),
+      onToast: (msg) => {
+        if (this.activeGame !== nextGame) return;
+        this.showToast(msg);
+      },
+      onTurnComplete: (opts) => {
+        if (this.activeGame !== nextGame) return;
+        this._advanceTurn(opts);
+      },
+      onRoundEnd: (payload) => {
+        if (this.activeGame !== nextGame) return;
+        this._handleRoundEnd(payload);
+      },
     });
 
-    this.starterIndex = 0;
-    this.startNewRound({ rotateStarter: false });
+    if (!rotateStarter) this.starterIndex = 0;
+    this.startNewRound({ rotateStarter });
   }
 
   startNewRound({ rotateStarter = false } = {}) {
@@ -316,23 +469,29 @@ class PartyToyboxHub {
     }
 
     this.turnIndex = this.starterIndex;
+    this.turnDir = 1;
     this.turnCount = 1;
     this.phase = 'active';
     this.logs = [];
     this._closeModal(this.el.gameOverModal);
 
+    const ruleMode = this.getActiveRuleMode();
     this.activeGame.startRound({
       players: this.config.players,
       currentPlayerIdx: this.turnIndex,
       wobbleEnabled: this.wobbleEnabled,
+      ruleMode,
     });
 
-    this._addLog(`【${this.activeGame.name}】新局開始！由 ${this.currentPlayer.name} 先攻。`);
+    const modeTag = ruleMode === 'advanced' ? '（進階規則）' : '';
+    this._addLog(`【${this.activeGame.name}${modeTag}】新局開始！由 ${this.currentPlayer.name} 先攻。`);
+    this._renderCupBanner();
     this._beginTurn();
   }
 
   _beginTurn() {
     const token = this.roundToken;
+    const myTurnToken = ++this.turnToken;
     this.phase = 'active';
     this.activeGame.setTurn({
       player: this.currentPlayer,
@@ -343,17 +502,24 @@ class PartyToyboxHub {
 
     if (this.currentPlayer.type === 'ai') {
       setTimeout(() => {
-        if (token !== this.roundToken || this.phase !== 'active') return;
+        if (token !== this.roundToken || myTurnToken !== this.turnToken || this.phase !== 'active') return;
         this.activeGame.triggerAIMove(this.currentPlayer);
       }, 620);
     }
   }
 
-  _advanceTurn() {
+  _advanceTurn({ reverseOrder = false, skipCount = 0, staySamePlayer = false } = {}) {
     if (this.phase === 'gameover') return;
-    this.turnIndex = (this.turnIndex + 1) % this.config.players.length;
-    if (this.turnIndex === this.starterIndex) {
-      this.turnCount++;
+    const count = this.config.players.length;
+    if (reverseOrder) {
+      this.turnDir *= -1;
+    }
+    if (!staySamePlayer) {
+      const steps = 1 + Math.max(0, skipCount);
+      this.turnIndex = (this.turnIndex + this.turnDir * steps + count * 4) % count;
+      if (this.turnIndex === this.starterIndex) {
+        this.turnCount++;
+      }
     }
     this._pulseTurnBanner();
     this._beginTurn();
@@ -365,7 +531,15 @@ class PartyToyboxHub {
     this.el.turnBanner.classList.add('is-switching');
   }
 
-  _handleRoundEnd({ loser = null, winner = null, winners: winnersArg = null, customTitle = null, customSub = null, summary = '', delayMs = 760 }) {
+  _handleRoundEnd({
+    loser = null,
+    winner = null,
+    winners: winnersArg = null,
+    customTitle = null,
+    customSub = null,
+    summary = '',
+    delayMs = 760,
+  }) {
     const token = this.roundToken;
     this.phase = 'gameover';
     let winners = [];
@@ -381,13 +555,44 @@ class PartyToyboxHub {
     winners.forEach((w) => {
       w.wins = (w.wins || 0) + 1;
     });
+    this._persist();
+
+    const winnerIndices = winners
+      .map((w) => this.config.players.indexOf(w))
+      .filter((idx) => idx !== -1);
 
     const winnerNames = winners.map((w) => w.name).join('、');
-    this.el.gameOverBadge.textContent = `${this.activeGame.name} · 結算`;
-    this.el.gameOverTitle.textContent = customTitle || `${loser?.name || '玩家'} 觸發失敗！`;
-    this.el.gameOverSub.textContent =
+    let badgeText = `${this.activeGame.name} · 結算`;
+    let titleText = customTitle || `${loser?.name || '玩家'} 觸發失敗！`;
+    let subText =
       customSub ||
       (winners.length === 1 ? `本局勝出者：${winnerNames}` : `本局倖存勝出：${winnerNames}`);
+    let ctaText = '輪換先手再戰！';
+
+    if (this.partyCup && this.partyCup.active) {
+      const cupRes = recordCupRoundResult(this.partyCup, winnerIndices, this.config.players);
+      this._renderCupBanner();
+      if (cupRes) {
+        if (cupRes.finished) {
+          badgeText = `派對車輪戰總決賽（${this.partyCup.totalRounds} 戰完結）`;
+          const champStr = cupRes.championNames.join('、');
+          titleText = cupRes.championNames.length > 1
+            ? `並列總冠軍：${champStr}！`
+            : `派對車輪戰總冠軍：${champStr}！`;
+          subText = `最終積分 ${cupRes.maxScore} 分 · 本局勝出：${winnerNames}`;
+          ctaText = '結束車輪戰並再開新局';
+        } else {
+          const nextGame = this.games.find((g) => g.id === cupRes.nextGameId);
+          badgeText = `派對車輪戰 · 第 ${this.partyCup.currentRound} / ${this.partyCup.totalRounds} 戰完畢`;
+          ctaText = `進入下一戰：${nextGame?.name || '下一款'}！`;
+        }
+      }
+    }
+
+    this.el.gameOverBadge.textContent = badgeText;
+    this.el.gameOverTitle.textContent = titleText;
+    this.el.gameOverSub.textContent = subText;
+    this.el.btnRematch.textContent = ctaText;
 
     this.el.gameOverStats.innerHTML = `
       <div class="stat-pill"><span>總回合數</span><strong>第 ${this.turnCount} 輪</strong></div>
@@ -455,7 +660,22 @@ class PartyToyboxHub {
     const pIdx = String(player.colorIdx ?? this.turnIndex % 4);
     this.el.turnBanner.dataset.player = pIdx;
     this.el.turnPlayerDot.dataset.player = pIdx;
+
+    // Face-to-face Tabletop Flip rotates the turn banner 180° for Player 2 when enabled
+    const shouldFlip = this.tabletopFlip && this.config.players.length === 2 && this.turnIndex === 1 && !isGameOver;
+    this.el.turnBanner.classList.toggle('is-flipped', shouldFlip);
+
     this.el.turnTitle.textContent = `${player.name} 的回合${player.type === 'ai' ? '（AI 思考中）' : ''}`;
+
+    // Per-game Classic / Advanced rule mode toggle
+    const supportsAdv = Boolean(this.activeGame?.supportsAdvanced);
+    this.el.btnRuleMode.hidden = !supportsAdv || isGameOver;
+    if (supportsAdv) {
+      const isAdv = this.getActiveRuleMode() === 'advanced';
+      this.el.btnRuleMode.textContent = isAdv ? '進階規則：開' : '標準規則';
+      this.el.btnRuleMode.classList.toggle('is-advanced', isAdv);
+      this.el.btnRuleMode.setAttribute('aria-pressed', String(isAdv));
+    }
 
     this.el.turnActionPill.hidden = isGameOver;
     this.el.btnShowResult.hidden = !isGameOver;
@@ -467,7 +687,7 @@ class PartyToyboxHub {
     } else if (player.type === 'ai') {
       this.el.turnHint.textContent = '電腦正在判斷最佳落點...';
     } else {
-      this.el.turnHint.textContent = this.activeGame.turnHintHuman;
+      this.el.turnHint.textContent = this.activeGame.getTurnHint();
     }
 
     this.el.playerList.innerHTML = this.config.players
@@ -482,7 +702,7 @@ class PartyToyboxHub {
               <div class="player-name">${this._escapeHtml(p.name)}</div>
               <div class="player-role">${role}</div>
             </div>
-            <div class="player-wins" title="累計勝場">${p.wins || 0} 勝</div>
+            <div class="player-wins" title="本機累計勝場">${p.wins || 0} 勝</div>
           </div>
         `;
       })
@@ -541,12 +761,14 @@ class PartyToyboxHub {
   _renderRulesModal() {
     if (!this.activeGame) return;
     this.el.rulesTitle.textContent = `${this.activeGame.name}（${this.activeGame.englishName}）規則`;
-    this.el.rulesList.innerHTML = this.activeGame.rules
+    this.el.rulesList.innerHTML = this.activeGame.getRules()
       .map((rule) => `<li>${this._escapeHtml(rule)}</li>`)
       .join('');
   }
 
   _applyQuickPreset(preset) {
+    this.partyCup = null;
+    this._renderCupBanner();
     if (preset === '2p') {
       this.config = {
         players: [
@@ -555,6 +777,7 @@ class PartyToyboxHub {
         ],
       };
       this.starterIndex = 0;
+      this._persist();
       this.startNewRound({ rotateStarter: false });
       this.showToast('已切換為「雙人同機對決」！');
     } else {
@@ -565,6 +788,7 @@ class PartyToyboxHub {
         ],
       };
       this.starterIndex = 0;
+      this._persist();
       this.startNewRound({ rotateStarter: false });
       this.showToast('已切換為「單人對戰 AI」！');
     }
@@ -653,7 +877,10 @@ class PartyToyboxHub {
     }
 
     this.config = { players: nextPlayers };
+    this.partyCup = null;
+    this._renderCupBanner();
     this.starterIndex = 0;
+    this._persist();
     this._closeModal(this.el.setupModal);
     this.startNewRound({ rotateStarter: false });
     this.showToast(`已套用設定：${nextPlayers.length} 人對戰`);
