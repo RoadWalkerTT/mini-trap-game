@@ -8,7 +8,7 @@
  */
 
 import { CanvasStageHost } from './canvas-base.js';
-import { drawStudioShadow, drawObliqueBox, drawGlossySphere } from './iso25d.js';
+import { drawTabletopStudio, drawStudioShadow, drawObliqueBox, drawGlossySphere } from './iso25d.js';
 import {
   CROC_TOOTH_COUNT,
   createCrocState,
@@ -78,6 +78,8 @@ export function createCrocDentistController() {
     ctx.clearRect(0, 0, w, h);
     toothHitBoxes = [];
     if (!state) return;
+
+    drawTabletopStudio(ctx, w, h, { camX: host.camX, camY: host.camY, accent: 'mint', horizonRatio: 0.66 });
 
     ctx.save();
     if (shake > 0.1) {

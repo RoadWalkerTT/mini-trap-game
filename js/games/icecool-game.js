@@ -10,7 +10,7 @@
  */
 
 import { CanvasStageHost, PLAYER_HEX_COLORS } from './canvas-base.js';
-import { drawStudioShadow, drawObliqueBox, drawGlossySphere } from './iso25d.js';
+import { drawTabletopStudio, drawStudioShadow, drawObliqueBox, drawGlossySphere } from './iso25d.js';
 import {
   CAMPUS_W,
   CAMPUS_H,
@@ -351,6 +351,8 @@ export function createIcecoolController() {
     ctx.clearRect(0, 0, w, h);
     if (!state) return;
 
+    drawTabletopStudio(ctx, w, h, { camX: host.camX, camY: host.camY, accent: 'ocean', horizonRatio: 0.62 });
+
     const tf = getObliqueTransform();
     const sc = tf.scale;
     const boxX = tf.ox + 12 * sc;
@@ -385,7 +387,7 @@ export function createIcecoolController() {
     ctx.fill();
     ctx.stroke();
 
-    // Back elevated 3D outer wall rim (top border has real thickness!)
+    // Back, Left & Right elevated 3D outer box rims (complete 3D nested box enclosure!)
     drawObliqueBox(
       ctx,
       boxX - 2 * sc,
@@ -402,6 +404,56 @@ export function createIcecoolController() {
       },
       { radius: 4 * sc, shadow: true, shadowDx: 0, shadowDy: 6 * sc }
     );
+
+    // Left & Right 3D cardboard side walls
+    drawObliqueBox(
+      ctx,
+      boxX - 4 * sc,
+      boxY + 2 * sc,
+      7 * sc,
+      boxH - 2 * sc,
+      WALL_HEIGHT_3D * sc * 0.68,
+      {
+        topLight: '#FFFFFF',
+        topDark: '#E0F2FE',
+        frontTop: '#7DD3FC',
+        frontBottom: '#0284C7',
+        stroke: '#0284C7',
+      },
+      { radius: 3 * sc, shadow: false }
+    );
+    drawObliqueBox(
+      ctx,
+      boxX + boxW - 3 * sc,
+      boxY + 2 * sc,
+      7 * sc,
+      boxH - 2 * sc,
+      WALL_HEIGHT_3D * sc * 0.68,
+      {
+        topLight: '#FFFFFF',
+        topDark: '#BAE6FD',
+        frontTop: '#38BDF8',
+        frontBottom: '#0369A1',
+        stroke: '#0284C7',
+      },
+      { radius: 3 * sc, shadow: false }
+    );
+
+    // Subtle diagonal specular ice-rink sheen across floor
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(boxX + 4 * sc, boxY + 4 * sc, boxW - 8 * sc, boxH - 8 * sc, 10 * sc);
+    ctx.clip();
+    const sheenShift = (host?.camX || 0) * 28;
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.22)';
+    ctx.beginPath();
+    ctx.moveTo(boxX + boxW * 0.14 + sheenShift, boxY);
+    ctx.lineTo(boxX + boxW * 0.30 + sheenShift, boxY);
+    ctx.lineTo(boxX + boxW * 0.10 + sheenShift, boxY + boxH);
+    ctx.lineTo(boxX - boxW * 0.06 + sheenShift, boxY + boxH);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
 
     // Ice floor grid lines projected in oblique 3/4 space
     ctx.strokeStyle = 'rgba(56, 189, 248, 0.20)';
@@ -563,6 +615,7 @@ export function createIcecoolController() {
     mount(canvas, callbacks) {
       api = callbacks;
       host = new CanvasStageHost(canvas, {
+        touchAction: 'none',
         trackPointerGlobally: true,
         onPointerMove: (pos) => {
           if (dragging) {

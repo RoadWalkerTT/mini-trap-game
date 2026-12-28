@@ -1,5 +1,5 @@
 /* Tabletop Party Toybox — Offline Service Worker (Zero External Network) */
-const CACHE_NAME = 'party-toybox-v3';
+const CACHE_NAME = 'party-toybox-v4';
 
 const CORE_ASSETS = [
   './',

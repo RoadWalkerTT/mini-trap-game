@@ -565,7 +565,44 @@ body {
 #boardCanvas {
   display: block;
   max-width: 100%;
-  touch-action: none;
+  touch-action: pan-y;
+  border-radius: var(--radius-lg);
+}
+
+#boardCanvas.is-entering {
+  animation: toyPlaceIn 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes toyPlaceIn {
+  0% {
+    opacity: 0.45;
+    transform: translateY(6px) scale(0.985);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.canvas-fallback {
+  padding: 20px;
+  text-align: center;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--ink-700);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #boardCanvas.is-entering,
+  .turn-banner.is-switching {
+    animation: none;
+  }
+  .toy-btn,
+  .game-chip,
+  .stability-fill,
+  .stage-toast {
+    transition: none;
+  }
 }
 
 .stage-toast {

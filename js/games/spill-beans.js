@@ -8,7 +8,7 @@
  */
 
 import { CanvasStageHost, PLAYER_HEX_COLORS } from './canvas-base.js';
-import { drawStudioShadow, drawGlossySphere } from './iso25d.js';
+import { drawTabletopStudio, drawStudioShadow, drawGlossySphere } from './iso25d.js';
 import {
   createBeansState,
   evaluateBeansPot,
@@ -126,6 +126,8 @@ export function createSpillBeansController() {
     ctx.clearRect(0, 0, w, h);
     countBtns = [];
     if (!state) return;
+
+    drawTabletopStudio(ctx, w, h, { camX: host.camX, camY: host.camY, accent: 'rose', horizonRatio: 0.72 });
 
     const cx = w / 2;
     const pivotY = h * 0.56;

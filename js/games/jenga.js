@@ -1,15 +1,15 @@
 /**
- * Jenga (疊疊樂) — True Alternating-Axis 2.5D Isometric Wooden Tower
+ * Jenga (疊疊樂) — True 360-Degree Orbitable 2.5D Isometric Wooden Tower
  * Features:
- * - Authentic crossed X/Y isometric wood blocks (Top / Left-front / Right-front faces)
- * - Painter's Algorithm back-to-front depth sorting & pixel-accurate 3D polygon picking
+ * - Authentic crossed X/Y isometric wood blocks with dynamic directional lighting
+ * - Interactive 360-degree Turntable Orbit (`↺ 轉左` / `↻ 轉右` buttons + keyboard ← / → arrows)
+ * - Real-time Painter's Algorithm back-to-front depth sorting & convex-hull picking at ANY yaw
  * - Tactile hover slide-out preview along the block's true extraction axis
  * - Smooth 3D flying pull-and-stack arc animation onto the isometric top layer
- * - Optional Advanced Mode top-slot selector
  */
 
 import { CanvasStageHost } from './canvas-base.js';
-import { drawStudioShadow, drawIsoBox, pointInPoly } from './iso25d.js';
+import { drawTabletopStudio, drawStudioShadow, drawIsoBox3D, pointInPoly } from './iso25d.js';
 import {
   createJengaState,
   evaluateJengaStability,
@@ -56,6 +56,8 @@ const WOOD_THEMES = {
   },
 };
 
+const TILT_Y = 0.45;
+
 export function createJengaController() {
   let host = null;
   let api = null;
@@ -67,10 +69,15 @@ export function createJengaController() {
   let blockHitPolys = [];
   let renderedBlocks = [];
   let topSlotBtns = [];
+  let orbitBtns = [];
   let pendingPull = null;
   let flyingBlock = null;
   let fallingPieces = [];
   let visualSway = 0;
+
+  // Interactive 360-degree turntable camera yaw (starts at classic 45° isometric corner)
+  let camYaw = Math.PI / 4;
+  let targetYaw = Math.PI / 4;
 
   function emitTelemetry() {
     const ev = evaluateJengaStability(state);
@@ -87,41 +94,50 @@ export function createJengaController() {
 
   function getIsoMetrics(w, h) {
     const totalLevels = Math.max(12, state.layers.length + (state.topRow.slots.some(Boolean) ? 1 : 0) + 1);
-    const maxW = Math.min(w * 0.44, 240);
-    const uX = Math.max(16, Math.min(28, maxW / 6.2));
-    const uY = uX * 0.44;
-    const availH = h * 0.72;
-    const uZ = Math.max(13, Math.min(22, availH / (totalLevels + 1.5)));
+    const maxSpan = Math.min(w * 0.44, 240);
+    const scale = Math.max(22, Math.min(38, maxSpan / 4.4));
+    const availH = h * 0.70;
+    const uZ = Math.max(13, Math.min(22, availH / (totalLevels + 1.6)));
     return {
-      cx: w / 2,
+      cx: w / 2 + (host?.camX || 0) * -6,
       baseY: h * 0.85,
-      uX,
-      uY,
+      scale,
       uZ,
     };
   }
 
-  function makeProj(m, swayRad = 0) {
-    const cos = Math.cos(swayRad);
-    const sin = Math.sin(swayRad);
+  function makeProj(m, yaw, swayRad = 0) {
+    const cosY = Math.cos(yaw);
+    const sinY = Math.sin(yaw);
+    const cosS = Math.cos(swayRad);
+    const sinS = Math.sin(swayRad);
     return (lx, ly, lz) => {
-      // Shift around tower center (1.5, 1.5)
       const cx3 = lx - 1.5;
       const cy3 = ly - 1.5;
-      const rawX = (cx3 - cy3) * m.uX;
-      const rawY = (cx3 + cy3) * m.uY - lz * m.uZ;
+      const rotX = cx3 * cosY - cy3 * sinY;
+      const rotY = cx3 * sinY + cy3 * cosY; // larger rotY = closer to camera
+      const rawX = rotX * m.scale;
+      const rawY = rotY * m.scale * TILT_Y - lz * m.uZ;
       return {
-        x: m.cx + rawX * cos - rawY * sin,
-        y: m.baseY + rawX * sin + rawY * cos,
+        x: m.cx + rawX * cosS - rawY * sinS,
+        y: m.baseY + rawX * sinS + rawY * cosS,
       };
     };
   }
 
-  function blockBoxCoords(level, slot, axis, slideOut = 0) {
+  function blockDepth(box, yaw) {
+    const cx3 = box.x + box.dx * 0.5 - 1.5;
+    const cy3 = box.y + box.dy * 0.5 - 1.5;
+    return cx3 * Math.sin(yaw) + cy3 * Math.cos(yaw);
+  }
+
+  function blockBoxCoords(level, slot, axis, slideOut = 0, yaw = camYaw) {
     const gap = 0.045;
     if (axis === 'x') {
+      // Slide toward the viewer-facing end of the X axis!
+      const dir = Math.sin(yaw) >= 0 ? 1 : -1;
       return {
-        x: 0 + slideOut,
+        x: 0 + slideOut * dir,
         y: slot + gap,
         z: level,
         dx: 3,
@@ -129,14 +145,20 @@ export function createJengaController() {
         dz: 0.92,
       };
     }
+    const dir = Math.cos(yaw) >= 0 ? 1 : -1;
     return {
       x: slot + gap,
-      y: 0 + slideOut,
+      y: 0 + slideOut * dir,
       z: level,
       dx: 1 - gap * 2,
       dy: 3,
       dz: 0.92,
     };
+  }
+
+  function rotateView(deltaRad) {
+    targetYaw += deltaRad;
+    api.audio.playPlasticClick(1.18);
   }
 
   function commitPull(level, slot, stackSlot = null) {
@@ -163,13 +185,12 @@ export function createJengaController() {
         .map((b) => ({
           x: b.center.x,
           y: b.center.y,
-          w: b.uX * 2.2,
+          w: b.scale * 1.6,
           h: b.uZ * 0.95,
           vx: res.evaluation.collapseDir * (95 + Math.random() * 175) + (Math.random() - 0.5) * 65,
           vy: -55 - Math.random() * 115,
           rot: (Math.random() - 0.5) * 0.5,
           vRot: (Math.random() - 0.5) * 7.5,
-          axis: b.axis,
         }));
       api.onLog(`${api.getCurrentPlayer().name} 抽出第 ${level + 1} 層木塊，整座積木塔失去重心倒塌！`);
       emitTelemetry();
@@ -180,10 +201,10 @@ export function createJengaController() {
     api.audio.playWoodTap(0.95 + Math.random() * 0.15);
 
     flyingBlock = {
-      startBox: blockBoxCoords(level, slot, srcAxis, 0.35),
-      endBox: blockBoxCoords(res.placedLevel, res.placedSlot, destAxis, 0),
+      startBox: blockBoxCoords(level, slot, srcAxis, 0.4, camYaw),
+      endBox: blockBoxCoords(res.placedLevel, res.placedSlot, destAxis, 0, camYaw),
       srcAxis,
-      destAxis,
+      srcDir: srcAxis === 'x' ? (Math.sin(camYaw) >= 0 ? 1 : -1) : (Math.cos(camYaw) >= 0 ? 1 : -1),
       startTime: performance.now(),
       duration: 380,
       done: false,
@@ -199,7 +220,10 @@ export function createJengaController() {
     blockHitPolys = [];
     renderedBlocks = [];
     topSlotBtns = [];
+    orbitBtns = [];
     if (!state) return;
+
+    drawTabletopStudio(ctx, w, h, { camX: host.camX, camY: host.camY, accent: 'wood', horizonRatio: 0.68 });
 
     const m = getIsoMetrics(w, h);
     const ev = evaluateJengaStability(state);
@@ -211,13 +235,14 @@ export function createJengaController() {
     visualSway += (targetSway - visualSway) * 0.12;
 
     // Grounded tabletop studio shadow
-    drawStudioShadow(ctx, m.cx, m.baseY + m.uY * 1.4, m.uX * 4.4, m.uY * 3.1, 0.2);
+    drawStudioShadow(ctx, m.cx, m.baseY + m.scale * 0.52, m.scale * 3.1, m.scale * 1.15, 0.22);
 
-    // 3D Isometric Wooden Plinth Pedestal (stationary on table)
-    const staticProj = makeProj(m, 0);
-    drawIsoBox(
+    // 3D Orbitable Wooden Turntable Plinth
+    const staticProj = makeProj(m, camYaw, 0);
+    drawIsoBox3D(
       ctx,
       staticProj,
+      camYaw,
       { x: -0.55, y: -0.55, z: -0.72, dx: 4.1, dy: 4.1, dz: 0.72 },
       {
         topLight: '#FFF5EB',
@@ -229,23 +254,22 @@ export function createJengaController() {
       { lineWidth: 1.5 }
     );
 
-    // Subtle tower base contact shadow on the plinth
-    drawStudioShadow(ctx, m.cx, m.baseY, m.uX * 2.95, m.uY * 2.1, 0.16);
+    drawStudioShadow(ctx, m.cx, m.baseY, m.scale * 2.1, m.scale * 0.85, 0.16);
 
-    const proj = makeProj(m, state.collapsed ? 0 : visualSway);
+    const proj = makeProj(m, camYaw, state.collapsed ? 0 : visualSway);
     const maxPullLevel = state.layers.length - 2;
     const renderLevels = state.topRow.slots.some(Boolean)
       ? [...state.layers, { level: state.layers.length, ...state.topRow, isTopIncomplete: true }]
       : state.layers;
 
-    // Painter's Algorithm: bottom level to top level, back slot (0) to front slot (2)
+    // Painter's Algorithm: bottom level to top level, dynamically sorted back-to-front by current camYaw!
     for (const layer of renderLevels) {
       if (state.collapsed && layer.level >= state.collapseLayer) continue;
       const isPullable = !state.collapsed && !layer.isTopIncomplete && layer.level <= maxPullLevel;
 
+      const slotsInLayer = [];
       for (let s = 0; s < 3; s++) {
         if (!layer.slots[s]) continue;
-
         const isHov =
           hoveredBlock &&
           hoveredBlock.level === layer.level &&
@@ -253,34 +277,62 @@ export function createJengaController() {
           interactive &&
           !pendingPull;
         const isSel = pendingPull && pendingPull.level === layer.level && pendingPull.slot === s;
+        const slideOut = isSel ? 0.55 : isHov ? 0.38 : 0;
+        const box = blockBoxCoords(layer.level, s, layer.axis, slideOut, camYaw);
+        slotsInLayer.push({ s, isHov, isSel, box, depth: blockDepth(box, camYaw) });
+      }
 
-        const slideOut = isSel ? 0.55 : isHov ? 0.36 : 0;
-        const box = blockBoxCoords(layer.level, s, layer.axis, slideOut);
-        const palette = isSel
+      // Sort farthest-from-camera first, closest last!
+      slotsInLayer.sort((a, b) => a.depth - b.depth);
+
+      for (const item of slotsInLayer) {
+        const palette = item.isSel
           ? WOOD_THEMES.selected
-          : isHov
+          : item.isHov
             ? WOOD_THEMES.hover
             : !isPullable
               ? WOOD_THEMES.locked
               : (WOOD_THEMES[layer.axis] || WOOD_THEMES.y);
 
-        const geom = drawIsoBox(ctx, proj, box, palette, {
-          lineWidth: isHov || isSel ? 1.8 : 1.15,
+        const geom = drawIsoBox3D(ctx, proj, camYaw, item.box, palette, {
+          lineWidth: item.isHov || item.isSel ? 1.8 : 1.15,
           grainAxis: layer.axis === 'x' ? 'x' : 'y',
         });
 
         const entry = {
           level: layer.level,
-          slot: s,
+          slot: item.s,
           axis: layer.axis,
           hitPoly: geom.hitPoly,
           center: geom.center,
-          uX: m.uX,
+          scale: m.scale,
           uZ: m.uZ,
         };
         renderedBlocks.push(entry);
         if (isPullable) blockHitPolys.push(entry);
       }
+    }
+
+    // 360° Turntable Orbit Controls (bottom-left & bottom-right corners)
+    const orbitDefs = [
+      { dir: -Math.PI / 4, label: '↺ 轉左', x: 14, y: h - 44, w: 74, h: 32 },
+      { dir: Math.PI / 4, label: '轉右 ↻', x: w - 88, y: h - 44, w: 74, h: 32 },
+    ];
+    for (const ob of orbitDefs) {
+      ctx.beginPath();
+      ctx.roundRect(ob.x, ob.y, ob.w, ob.h, 16);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
+      ctx.fill();
+      ctx.lineWidth = 1.8;
+      ctx.strokeStyle = '#E6BC89';
+      ctx.stroke();
+
+      ctx.fillStyle = '#633B50';
+      ctx.font = '800 12px ui-rounded, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(ob.label, ob.x + ob.w / 2, ob.y + ob.h / 2);
+      orbitBtns.push(ob);
     }
 
     // Advanced mode: top-slot selection buttons
@@ -289,7 +341,7 @@ export function createJengaController() {
       const labels = ['疊頂層左', '疊頂層中', '疊頂層右'];
       const bw = 92;
       const gap = 10;
-      const startX = m.cx - (openSlots.length * bw + (openSlots.length - 1) * gap) / 2;
+      const startX = w / 2 - (openSlots.length * bw + (openSlots.length - 1) * gap) / 2;
       openSlots.forEach((slotIdx, i) => {
         const bx = startX + i * (bw + gap);
         const by = 14;
@@ -316,7 +368,7 @@ export function createJengaController() {
       const ease = 1 - Math.pow(1 - t, 3);
       const useDest = t >= 0.45;
       const curBox = useDest ? flyingBlock.endBox : flyingBlock.startBox;
-      const arcOut = Math.sin(t * Math.PI) * 2.6;
+      const arcOut = Math.sin(t * Math.PI) * 2.5 * flyingBlock.srcDir;
       const zLift = flyingBlock.startBox.z + (flyingBlock.endBox.z - flyingBlock.startBox.z) * ease + Math.sin(t * Math.PI) * 1.4;
       const animBox = {
         x: flyingBlock.startBox.x + (flyingBlock.endBox.x - flyingBlock.startBox.x) * ease + (flyingBlock.srcAxis === 'x' ? arcOut : 0),
@@ -326,7 +378,7 @@ export function createJengaController() {
         dy: curBox.dy,
         dz: curBox.dz,
       };
-      drawIsoBox(ctx, proj, animBox, WOOD_THEMES.hover, { lineWidth: 1.6 });
+      drawIsoBox3D(ctx, proj, camYaw, animBox, WOOD_THEMES.hover, { lineWidth: 1.6 });
 
       if (t >= 1 && !flyingBlock.done) {
         flyingBlock.done = true;
@@ -359,7 +411,6 @@ export function createJengaController() {
   }
 
   function hitTest(pos) {
-    // Check front-to-back (reverse painter's order) for exact 3D occlusion picking!
     for (let i = blockHitPolys.length - 1; i >= 0; i--) {
       if (pointInPoly(pos.x, pos.y, blockHitPolys[i].hitPoly)) {
         return blockHitPolys[i];
@@ -375,6 +426,13 @@ export function createJengaController() {
     return null;
   }
 
+  function hitOrbitBtn(pos) {
+    for (const b of orbitBtns) {
+      if (pos.x >= b.x && pos.x <= b.x + b.w && pos.y >= b.y && pos.y <= b.y + b.h) return b.dir;
+    }
+    return null;
+  }
+
   return {
     id: 'jenga',
     name: '疊疊樂',
@@ -383,14 +441,14 @@ export function createJengaController() {
     categoryLabel: '抽積木／物理平衡',
     supportsAdvanced: true,
     advancedLabel: '進階：自選頂層落位',
-    badgeText: '抽 1 根木塊疊頂',
+    badgeText: '360° 轉盤抽積木',
     getTurnHint: () =>
       ruleMode === 'advanced' && pendingPull
         ? '請點擊上方選擇將木塊疊放至頂層左／中／右位置'
-        : '點擊 2.5D 積木塔下方任意 1 根木塊抽出並疊上頂端（最頂層不可抽）',
+        : '點擊 3D 積木塔下方木塊抽出（可按左下／右下按鈕或鍵盤 ← → 360° 旋轉視角）',
     getRules: () => [
       '輪流從立體交錯的積木塔下方抽出 1 根木塊並疊放至最頂層（最高完整層與未滿頂層不可抽）。',
-      '引擎即時計算每層上方累積重心；若重心偏移出該層剩餘支撐範圍，整座塔立刻倒塌。',
+      '支援 360° 旋轉轉盤視角（畫布左下／右下按鈕或鍵盤左右鍵），完整檢視各面支撐結構與重心偏移。',
       ruleMode === 'advanced'
         ? '【進階規則】抽出木塊後可自行挑選疊放至頂層左／中／右空位，刻意製造偏心陷阱！'
         : '【標準規則】抽出後自動平穩疊上頂層空位；可切換「進階規則」自選頂層落位。',
@@ -398,11 +456,22 @@ export function createJengaController() {
     mount(canvas, callbacks) {
       api = callbacks;
       host = new CanvasStageHost(canvas, {
+        onKeyDown: (e) => {
+          if (e.target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName)) return;
+          if (e.key === 'ArrowLeft') {
+            e.preventDefault();
+            rotateView(-Math.PI / 4);
+          } else if (e.key === 'ArrowRight') {
+            e.preventDefault();
+            rotateView(Math.PI / 4);
+          }
+        },
         onPointerMove: (pos) => {
           if (pos.pointerType === 'touch') return;
+          const overOrbit = hitOrbitBtn(pos) !== null;
           const overTop = pendingPull && hitTopSlotBtn(pos) !== null;
-          hoveredBlock = interactive && !pendingPull ? hitTest(pos) : null;
-          canvas.style.cursor = overTop || hoveredBlock ? 'pointer' : 'default';
+          hoveredBlock = !overOrbit && interactive && !pendingPull ? hitTest(pos) : null;
+          canvas.style.cursor = overOrbit || overTop || hoveredBlock ? 'pointer' : 'default';
         },
         onPointerLeave: () => {
           hoveredBlock = null;
@@ -410,6 +479,11 @@ export function createJengaController() {
         },
         onPointerDown: (pos) => {
           if (pos.pointerType === 'touch') hoveredBlock = null;
+          const orbitDir = hitOrbitBtn(pos);
+          if (orbitDir !== null) {
+            rotateView(orbitDir);
+            return;
+          }
           if (!interactive) return;
           if (pendingPull) {
             const chosenSlot = hitTopSlotBtn(pos);
@@ -429,6 +503,10 @@ export function createJengaController() {
           }
         },
         onUpdate: (dt) => {
+          // Smooth spring interpolation for 360° turntable orbit
+          const yawEase = 1 - Math.pow(0.0008, dt);
+          camYaw += (targetYaw - camYaw) * yawEase;
+
           for (const fp of fallingPieces) {
             fp.vy += 680 * dt;
             fp.x += fp.vx * dt;
@@ -455,6 +533,8 @@ export function createJengaController() {
       pendingPull = null;
       hoveredBlock = null;
       visualSway = 0;
+      camYaw = Math.PI / 4;
+      targetYaw = Math.PI / 4;
       interactive = true;
       emitTelemetry();
     },

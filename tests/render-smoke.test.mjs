@@ -9,7 +9,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { GAME_FACTORIES } from '../js/games/registry.js';
-import { pointInPoly, drawIsoBox } from '../js/games/iso25d.js';
+import { getOptimalDpr } from '../js/games/canvas-base.js';
+import { pointInPoly, drawIsoBox3D } from '../js/games/iso25d.js';
 
 function createMockCanvas(width = 360, height = 440) {
   const noop = () => {};
@@ -127,6 +128,8 @@ test('All 9 game controllers mount, render Classic & Advanced modes, run AI move
       }
 
       assert.ok(telemetryCount >= 1, `${game.id} (${ruleMode}) must emit telemetry`);
+      const expectedTouch = game.id === 'icecool' ? 'none' : 'pan-y';
+      assert.equal(canvas.style.touchAction, expectedTouch, `${game.id} touchAction must be ${expectedTouch}`);
       game.unmount();
 
       const leftover = rafQueue.splice(0, rafQueue.length);
@@ -138,23 +141,41 @@ test('All 9 game controllers mount, render Classic & Advanced modes, run AI move
   }
 });
 
-test('iso25d: pointInPoly and drawIsoBox hitPoly accurately pick 3D isometric prism faces', () => {
+test('iso25d: drawIsoBox3D convex-hull hitPoly accurately picks 3D blocks across all 4 orbit quadrants', () => {
   const canvas = createMockCanvas(640, 460);
   const ctx = canvas.getContext('2d');
-  const proj = (x, y, z) => ({
-    x: 320 + (x - y) * 24,
-    y: 360 + (x + y) * 11 - z * 18,
-  });
 
-  const geom = drawIsoBox(
-    ctx,
-    proj,
-    { x: 0, y: 0, z: 0, dx: 3, dy: 1, dz: 1 },
-    { topLight: '#FFF', topDark: '#EEE', left: '#DDD', right: '#CCC', stroke: '#999' }
-  );
+  for (const deg of [45, 135, 225, 315]) {
+    const yaw = (deg * Math.PI) / 180;
+    const cosY = Math.cos(yaw);
+    const sinY = Math.sin(yaw);
+    const proj = (x, y, z) => {
+      const cx3 = x - 1.5;
+      const cy3 = y - 1.5;
+      const rx = cx3 * cosY - cy3 * sinY;
+      const ry = cx3 * sinY + cy3 * cosY;
+      return { x: 320 + rx * 30, y: 360 + ry * 30 * 0.45 - z * 18 };
+    };
 
-  assert.equal(geom.hitPoly.length, 6);
-  assert.equal(pointInPoly(geom.center.x, geom.center.y, geom.hitPoly), true);
-  assert.equal(pointInPoly(geom.topCenter.x, geom.topCenter.y, geom.hitPoly), true);
-  assert.equal(pointInPoly(10, 10, geom.hitPoly), false);
+    const geom = drawIsoBox3D(
+      ctx,
+      proj,
+      yaw,
+      { x: 0, y: 0, z: 0, dx: 3, dy: 1, dz: 1 },
+      { topLight: '#FFF', topDark: '#EEE', left: '#DDD', right: '#CCC', stroke: '#999' }
+    );
+
+    assert.ok(geom.hitPoly.length >= 4 && geom.hitPoly.length <= 6, `Invalid hull at yaw=${deg}`);
+    assert.equal(pointInPoly(geom.center.x, geom.center.y, geom.hitPoly), true, `Center missed at yaw=${deg}`);
+    assert.equal(pointInPoly(geom.topCenter.x, geom.topCenter.y, geom.hitPoly), true, `Top missed at yaw=${deg}`);
+    assert.equal(pointInPoly(10, 10, geom.hitPoly), false, `Outside point false-hit at yaw=${deg}`);
+  }
+});
+
+test('canvas-base: getOptimalDpr caps mobile coarse screens at 1.5 and desktop at 2', () => {
+  globalThis.window = { devicePixelRatio: 3, innerWidth: 1440, matchMedia: () => ({ matches: false }) };
+  assert.equal(getOptimalDpr(), 2);
+
+  globalThis.window = { devicePixelRatio: 3, innerWidth: 390, matchMedia: () => ({ matches: true }) };
+  assert.equal(getOptimalDpr(), 1.5);
 });

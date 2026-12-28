@@ -455,6 +455,9 @@ class PartyToyboxHub {
     });
 
     if (!rotateStarter) this.starterIndex = 0;
+    this.el.boardCanvas.classList.remove('is-entering');
+    void this.el.boardCanvas.offsetWidth;
+    this.el.boardCanvas.classList.add('is-entering');
     this.startNewRound({ rotateStarter });
   }
 

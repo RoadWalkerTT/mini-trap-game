@@ -8,7 +8,7 @@
  */
 
 import { CanvasStageHost, PLAYER_HEX_COLORS } from './canvas-base.js';
-import { drawStudioShadow, drawGlossySphere } from './iso25d.js';
+import { drawTabletopStudio, drawStudioShadow, drawGlossySphere } from './iso25d.js';
 import {
   PIRATE_SLOT_COUNT,
   createPirateState,
@@ -253,6 +253,8 @@ export function createPirateController() {
     ctx.clearRect(0, 0, w, h);
     slotHitBoxes = [];
     if (!state) return;
+
+    drawTabletopStudio(ctx, w, h, { camX: host.camX, camY: host.camY, accent: 'wood', horizonRatio: 0.70 });
 
     ctx.save();
     if (shake > 0.1) {

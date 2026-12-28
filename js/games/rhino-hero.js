@@ -8,7 +8,7 @@
  */
 
 import { CanvasStageHost } from './canvas-base.js';
-import { drawStudioShadow, drawPoly } from './iso25d.js';
+import { drawTabletopStudio, drawStudioShadow, drawPoly } from './iso25d.js';
 import {
   createRhinoState,
   evaluateRhinoTower,
@@ -249,6 +249,8 @@ export function createRhinoHeroController() {
     ctx.clearRect(0, 0, w, h);
     slotBtns = [];
     if (!state) return;
+
+    drawTabletopStudio(ctx, w, h, { camX: host.camX, camY: host.camY, accent: 'rose', horizonRatio: 0.72 });
 
     const cx = w / 2;
     const baseY = h * 0.84;

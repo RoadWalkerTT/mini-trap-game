@@ -8,7 +8,7 @@
  */
 
 import { CanvasStageHost } from './canvas-base.js';
-import { drawStudioShadow } from './iso25d.js';
+import { drawTabletopStudio, drawStudioShadow } from './iso25d.js';
 import {
   createArkState,
   getActiveArkCard,
@@ -280,6 +280,8 @@ export function createNoahsArkController() {
   function draw(ctx, now, w, h) {
     ctx.clearRect(0, 0, w, h);
     if (!state) return;
+
+    drawTabletopStudio(ctx, w, h, { camX: host.camX, camY: host.camY, accent: 'ocean', horizonRatio: 0.72 });
 
     const cx = w / 2;
     const waterY = h * 0.77;

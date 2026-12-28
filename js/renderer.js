@@ -11,6 +11,8 @@
  */
 
 import { hexKey } from './physics.js';
+import { getOptimalDpr } from './games/canvas-base.js';
+import { drawTabletopStudio } from './games/iso25d.js';
 
 const TILT_Y = 0.62;
 const SQRT3 = Math.sqrt(3);
@@ -82,6 +84,7 @@ export class BoardRenderer {
     this._boundListeners = [];
 
     this._bindEvents();
+    if (this.canvas.style) this.canvas.style.touchAction = 'pan-y';
     this.resize();
     this._startLoop();
   }
@@ -223,7 +226,7 @@ export class BoardRenderer {
     const rect = this.canvas.parentElement?.getBoundingClientRect();
     const cssW = Math.max(320, Math.floor(rect?.width || 720));
     const cssH = Math.max(340, Math.min(580, Math.floor(cssW * 0.74)));
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = getOptimalDpr();
 
     this.width = cssW;
     this.height = cssH;
@@ -348,15 +351,38 @@ export class BoardRenderer {
 
   _startLoop() {
     let prev = performance.now();
+    let paused = typeof document !== 'undefined' && Boolean(document.hidden);
+
     const tick = (now) => {
-      if (this._destroyed) return;
-      const dt = Math.min(0.05, (now - prev) / 1000);
+      if (this._destroyed || paused) return;
+      const dt = Math.min(0.05, Math.max(0, (now - prev) / 1000));
       prev = now;
       this._update(dt, now);
       this._draw(now);
       this._rafId = requestAnimationFrame(tick);
     };
-    this._rafId = requestAnimationFrame(tick);
+
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      const onVis = () => {
+        if (this._destroyed) return;
+        paused = Boolean(document.hidden);
+        if (paused) {
+          if (this._rafId !== null) {
+            cancelAnimationFrame(this._rafId);
+            this._rafId = null;
+          }
+        } else if (this._rafId === null) {
+          prev = performance.now();
+          this._rafId = requestAnimationFrame(tick);
+        }
+      };
+      document.addEventListener('visibilitychange', onVis);
+      this._boundListeners.push([document, 'visibilitychange', onVis]);
+    }
+
+    if (!paused) {
+      this._rafId = requestAnimationFrame(tick);
+    }
   }
 
   _update(dt, now) {
@@ -468,6 +494,7 @@ export class BoardRenderer {
   _draw(now) {
     const ctx = this.ctx;
     ctx.clearRect(0, 0, this.width, this.height);
+    drawTabletopStudio(ctx, this.width, this.height, { accent: 'rose', horizonRatio: 0.60 });
 
     ctx.save();
     if (this.shakeIntensity > 0) {

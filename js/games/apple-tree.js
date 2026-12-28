@@ -8,7 +8,7 @@
  */
 
 import { CanvasStageHost } from './canvas-base.js';
-import { drawStudioShadow, drawGlossySphere } from './iso25d.js';
+import { drawTabletopStudio, drawStudioShadow, drawGlossySphere } from './iso25d.js';
 import {
   createAppleTreeState,
   evaluateTreePhysics,
@@ -191,6 +191,8 @@ export function createAppleTreeController() {
     socketHitPts = [];
     pieceBtns = [];
     if (!state) return;
+
+    drawTabletopStudio(ctx, w, h, { camX: host.camX, camY: host.camY, accent: 'mint', horizonRatio: 0.72 });
 
     const cx = w / 2;
     const pivotY = h * 0.84;

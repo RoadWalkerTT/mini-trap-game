@@ -93,9 +93,13 @@ async function runE2E() {
       assert.ok(box && box.width >= 320 && box.height >= 360, `Game #${i} canvas box invalid: ${JSON.stringify(box)}`);
     }
 
-    // Switch to Jenga, toggle Advanced Rules, toggle Tabletop Flip, and verify localStorage persistence
+    // Switch to Jenga, rotate 360° turntable via keyboard arrows, toggle Advanced Rules & Tabletop Flip
     await page.locator('#gamePicker .game-chip[data-game="jenga"]').click();
     await page.waitForTimeout(60);
+    await page.keyboard.press('ArrowRight');
+    await page.waitForTimeout(80);
+    await page.keyboard.press('ArrowLeft');
+    await page.waitForTimeout(80);
     await page.locator('#btnRuleMode').click();
     assert.equal(await page.locator('#btnRuleMode').getAttribute('aria-pressed'), 'true');
     assert.match((await page.locator('#btnRuleMode').textContent()) || '', /進階規則：開/);
