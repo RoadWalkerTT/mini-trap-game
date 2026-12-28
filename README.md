@@ -30,7 +30,7 @@
 ## 專案架構
 
 - `js/engines/`：各遊戲獨立純函式物理／規則引擎（每款 1 檔，與畫面解耦）。
-- `js/games/`：各遊戲 2.5D Canvas 控制器、共用生命週期宿主 `canvas-base.js` 與統一註冊表 `registry.js`。
+- `js/games/`：全 9 款統一 2.5D 等角／斜角立體 Canvas 控制器、共用 2.5D 幾何光影工具 [iso25d.js](js/games/iso25d.js)、生命週期宿主 `canvas-base.js` 與統一註冊表 `registry.js`。
 - `js/storage.js`、`js/party-cup.js`、`js/game.js`：本機持久化、派對車輪戰引擎與 9 合 1 Hub 控制器。
 - `tests/`：單元與壓力測試、Canvas 無頭渲染煙霧測試，以及 CI Playwright Headless Chromium E2E 測試。
 

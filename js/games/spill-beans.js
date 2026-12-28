@@ -1,8 +1,14 @@
 /**
- * Don't Spill the Beans (別弄灑豆子) — Rocking Bean Pot with Falling Bean Arcs & Cascade Spill
+ * Don't Spill the Beans (別弄灑豆子) — True 2.5D Hanging Bean Pot & Glossy 3D Plastic Beans
+ * Features:
+ * - Molded 3D mint-green plastic catch tray with raised rim lip & recessed inner dish
+ * - Twin 3D cylindrical support posts with glossy pivot axle caps
+ * - Two-pass hollow elliptical pot rim (back interior cavity -> mounding 3D glossy beans -> front pot rim)
+ * - Glossy 3D kidney-shaped plastic beans with specular shine & parabolic drop animation
  */
 
 import { CanvasStageHost, PLAYER_HEX_COLORS } from './canvas-base.js';
+import { drawStudioShadow, drawGlossySphere } from './iso25d.js';
 import {
   createBeansState,
   evaluateBeansPot,
@@ -18,7 +24,7 @@ export function createSpillBeansController() {
   let interactive = true;
   let hoverNormX = null;
   let visualTilt = 0;
-  let droppingBeans = []; // parabolic drop animation into pot!
+  let droppingBeans = [];
   let spilledBeans = [];
   let dropCount = 1;
   let countBtns = [];
@@ -55,8 +61,8 @@ export function createSpillBeansController() {
       droppingBeans.push({
         colorIdx: b.colorIdx,
         startX: cx + b.x * 76,
-        startY: pivotY - 120 - idx * 18,
-        targetY: pivotY - 46 - b.y * 9,
+        startY: pivotY - 122 - idx * 18,
+        targetY: pivotY - 44 - b.y * 9,
         progress: 0,
       });
     });
@@ -84,6 +90,38 @@ export function createSpillBeansController() {
     host.schedule(() => api.onTurnComplete(), 260);
   }
 
+  function drawGlossyBean25D(ctx, x, y, color, rot = 0.22) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(rot);
+
+    // Contact shadow underneath bean
+    ctx.fillStyle = 'rgba(30, 14, 22, 0.24)';
+    ctx.beginPath();
+    ctx.ellipse(2, 4, 12.5, 7.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 3D Glossy plastic bean body
+    const g = ctx.createRadialGradient(-4, -4, 1.5, 0, 0, 14);
+    g.addColorStop(0, '#FFFFFF');
+    g.addColorStop(0.28, color);
+    g.addColorStop(1, '#3A1D2D');
+    ctx.fillStyle = g;
+    ctx.strokeStyle = '#FFFFFF';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 12.5, 8.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Crisp specular toy gleam
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.65)';
+    ctx.beginPath();
+    ctx.ellipse(-4, -3, 4.2, 2, -0.35, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
   function draw(ctx, now, w, h) {
     ctx.clearRect(0, 0, w, h);
     countBtns = [];
@@ -91,7 +129,7 @@ export function createSpillBeansController() {
 
     const cx = w / 2;
     const pivotY = h * 0.56;
-    const potW = 166;
+    const potW = 168;
     const potH = 128;
 
     const rock = wobbleEnabled && !state.spilled ? Math.sin(now * 0.005) * (0.015 + Math.abs(state.tiltRad) * 0.1) : 0;
@@ -121,122 +159,166 @@ export function createSpillBeansController() {
     }
 
     const trayY = h * 0.85;
-    ctx.fillStyle = '#34D399';
-    ctx.strokeStyle = '#FFFFFF';
-    ctx.lineWidth = 3;
+    drawStudioShadow(ctx, cx, trayY + 14, 178, 30, 0.22);
+
+    // 1. 3D Molded Mint-Green Catch Tray (extruded outer wall + recessed inner dish)
+    ctx.fillStyle = '#059669';
     ctx.beginPath();
-    ctx.ellipse(cx, trayY, 170, 26, 0, 0, Math.PI * 2);
+    ctx.ellipse(cx, trayY + 9, 172, 27, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    const trayGrad = ctx.createLinearGradient(cx, trayY - 26, cx, trayY + 26);
+    trayGrad.addColorStop(0, '#6EE7B7');
+    trayGrad.addColorStop(1, '#10B981');
+    ctx.fillStyle = trayGrad;
+    ctx.strokeStyle = '#FFFFFF';
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.ellipse(cx, trayY, 172, 26, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
 
-    ctx.strokeStyle = '#10B981';
-    ctx.lineWidth = 10;
-    ctx.lineCap = 'round';
-    [-112, 112].forEach((dx) => {
+    // Recessed inner dish surface
+    const innerDishGrad = ctx.createRadialGradient(cx, trayY + 4, 18, cx, trayY, 150);
+    innerDishGrad.addColorStop(0, '#047857');
+    innerDishGrad.addColorStop(1, '#34D399');
+    ctx.fillStyle = innerDishGrad;
+    ctx.beginPath();
+    ctx.ellipse(cx, trayY + 2, 152, 19, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 2. Twin 3D Cylindrical Support Pillars with Glossy Pivot Caps
+    [-114, 114].forEach((dx) => {
+      const postGrad = ctx.createLinearGradient(cx + dx - 8, 0, cx + dx + 8, 0);
+      postGrad.addColorStop(0, '#6EE7B7');
+      postGrad.addColorStop(0.5, '#10B981');
+      postGrad.addColorStop(1, '#047857');
+      ctx.strokeStyle = postGrad;
+      ctx.lineWidth = 12;
+      ctx.lineCap = 'round';
       ctx.beginPath();
-      ctx.moveTo(cx + dx * 0.9, trayY - 6);
+      ctx.moveTo(cx + dx * 0.9, trayY - 4);
       ctx.lineTo(cx + dx, pivotY);
       ctx.stroke();
-      ctx.fillStyle = '#FFFFFF';
-      ctx.beginPath();
-      ctx.arc(cx + dx, pivotY, 7, 0, Math.PI * 2);
-      ctx.fill();
+
+      drawGlossySphere(ctx, cx + dx, pivotY, 8.5, {
+        light: '#FFFFFF',
+        mid: '#E2E8F0',
+        dark: '#64748B',
+        stroke: '#047857',
+        lineWidth: 1.5,
+      });
     });
 
+    // 3. Two-Pass 2.5D Tilting Glossy Red Bean Pot
     ctx.save();
     ctx.translate(cx, pivotY);
     ctx.rotate(visualTilt);
 
+    const rimY = -potH * 0.34;
+    const rimRx = potW * 0.50;
+    const rimRy = 16;
+
+    // Pass A: Back pot rim & dark hollow interior cavity
+    ctx.fillStyle = '#FFE4E6';
+    ctx.strokeStyle = '#FFFFFF';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.ellipse(0, rimY, rimRx + 4, rimRy + 3, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    const cavGrad = ctx.createRadialGradient(0, rimY + 4, 8, 0, rimY, rimRx);
+    cavGrad.addColorStop(0, '#4C0519');
+    cavGrad.addColorStop(1, '#9F1239');
+    ctx.fillStyle = cavGrad;
+    ctx.beginPath();
+    ctx.ellipse(0, rimY + 1, rimRx - 5, rimRy - 4, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Pass B: Glossy 3D Beans mounding inside & above the open pot rim
     if (!state.spilled) {
       for (const b of state.beans) {
-        const bx = b.x * (potW * 0.42);
-        const by = -potH * 0.28 - b.y * 11;
-        ctx.fillStyle = PLAYER_HEX_COLORS[b.colorIdx % 4];
-        ctx.strokeStyle = '#FFFFFF';
-        ctx.lineWidth = 1.6;
-        ctx.beginPath();
-        ctx.ellipse(bx, by, 12, 8.5, 0.25, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
+        const bx = b.x * (potW * 0.40);
+        const by = rimY + 2 - b.y * 10.5;
+        drawGlossyBean25D(ctx, bx, by, PLAYER_HEX_COLORS[b.colorIdx % 4], 0.25);
       }
     }
 
-    const potGrad = ctx.createLinearGradient(-potW / 2, 0, potW / 2, 0);
-    potGrad.addColorStop(0, '#FB7185');
-    potGrad.addColorStop(0.5, '#F43F5E');
-    potGrad.addColorStop(1, '#BE123C');
+    // Pass C: 3D Spherical/Rounded Red Pot Front Body overlapping lower bean edge
+    const potGrad = ctx.createRadialGradient(-potW * 0.22, -4, 12, 0, 12, potW * 0.72);
+    potGrad.addColorStop(0, '#FDA4AF');
+    potGrad.addColorStop(0.35, '#F43F5E');
+    potGrad.addColorStop(0.78, '#BE123C');
+    potGrad.addColorStop(1, '#881337');
 
     ctx.beginPath();
-    ctx.moveTo(-potW * 0.48, -potH * 0.34);
-    ctx.lineTo(potW * 0.48, -potH * 0.34);
-    ctx.quadraticCurveTo(potW * 0.56, potH * 0.52, 0, potH * 0.56);
-    ctx.quadraticCurveTo(-potW * 0.56, potH * 0.52, -potW * 0.48, -potH * 0.34);
+    ctx.moveTo(-rimRx, rimY);
+    ctx.quadraticCurveTo(0, rimY + rimRy * 1.45, rimRx, rimY);
+    ctx.quadraticCurveTo(potW * 0.58, potH * 0.54, 0, potH * 0.58);
+    ctx.quadraticCurveTo(-potW * 0.58, potH * 0.54, -rimRx, rimY);
     ctx.closePath();
     ctx.fillStyle = potGrad;
     ctx.fill();
-    ctx.lineWidth = 3;
+    ctx.lineWidth = 2.6;
     ctx.strokeStyle = '#FFFFFF';
     ctx.stroke();
 
-    ctx.fillStyle = '#FFE4E6';
+    // Front thick curved lip highlight
+    ctx.strokeStyle = '#FFE4E6';
+    ctx.lineWidth = 5;
     ctx.beginPath();
-    ctx.roundRect(-potW * 0.52, -potH * 0.42, potW * 1.04, 15, 7);
-    ctx.fill();
+    ctx.ellipse(0, rimY, rimRx + 1, rimRy, 0, 0.06 * Math.PI, 0.94 * Math.PI);
     ctx.stroke();
 
+    // Glossy specular highlight ribbon on left belly of pot
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.26)';
+    ctx.beginPath();
+    ctx.ellipse(-potW * 0.26, potH * 0.14, 12, 28, -0.25, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Cute raised face on pot front
     ctx.fillStyle = '#FFFFFF';
     ctx.beginPath();
-    ctx.arc(-22, 8, 5, 0, Math.PI * 2);
-    ctx.arc(22, 8, 5, 0, Math.PI * 2);
+    ctx.arc(-22, 14, 5.2, 0, Math.PI * 2);
+    ctx.arc(22, 14, 5.2, 0, Math.PI * 2);
     ctx.fill();
     ctx.strokeStyle = '#FFFFFF';
-    ctx.lineWidth = 2.5;
+    ctx.lineWidth = 2.6;
     ctx.beginPath();
-    ctx.arc(0, 14, 12, 0.15, Math.PI - 0.15);
+    ctx.arc(0, 20, 12, 0.15, Math.PI - 0.15);
     ctx.stroke();
 
+    // Hover aim ghost bean
     if (interactive && !state.spilled && hoverNormX !== null) {
       const gx = hoverNormX * (potW * 0.44);
-      ctx.fillStyle = '#FDE047';
-      ctx.strokeStyle = '#FFFFFF';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.ellipse(gx, -potH * 0.72, 12, 8.5, -0.2, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
+      ctx.save();
+      ctx.globalAlpha = 0.8;
+      drawGlossyBean25D(ctx, gx, -potH * 0.72, '#FACC15', -0.2);
+      ctx.restore();
 
       ctx.strokeStyle = '#EC4899';
       ctx.setLineDash([4, 4]);
+      ctx.lineWidth = 2;
       ctx.beginPath();
       ctx.moveTo(gx, -potH * 0.58);
-      ctx.lineTo(gx, -potH * 0.38);
+      ctx.lineTo(gx, -potH * 0.36);
       ctx.stroke();
       ctx.setLineDash([]);
     }
 
     ctx.restore();
 
-    // Animated beans falling into pot
+    // Animated dropping 3D beans
     for (const db of droppingBeans) {
       const ease = db.progress * db.progress;
       const y = db.startY + (db.targetY - db.startY) * ease;
-      ctx.fillStyle = PLAYER_HEX_COLORS[db.colorIdx % 4];
-      ctx.strokeStyle = '#FFFFFF';
-      ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      ctx.ellipse(db.startX, y, 12, 8.5, 0.2, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
+      drawGlossyBean25D(ctx, db.startX, y, PLAYER_HEX_COLORS[db.colorIdx % 4], 0.18);
     }
 
+    // Spilled 3D beans bouncing into catch tray
     for (const sb of spilledBeans) {
-      ctx.fillStyle = PLAYER_HEX_COLORS[sb.colorIdx % 4];
-      ctx.strokeStyle = '#FFFFFF';
-      ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      ctx.ellipse(sb.x, sb.y, 11, 8, 0.3, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
+      drawGlossyBean25D(ctx, sb.x, sb.y, PLAYER_HEX_COLORS[sb.colorIdx % 4], 0.3);
     }
   }
 
@@ -260,7 +342,7 @@ export function createSpillBeansController() {
     categoryLabel: '輪流觸發機關',
     supportsAdvanced: false,
     badgeText: '點擊罐口放豆子',
-    getTurnHint: () => '點擊豆子罐上方的左／中／右位置放下豆子，別讓罐子翻倒！',
+    getTurnHint: () => '點擊 2.5D 豆子罐上方的左／中／右位置放下豆子，別讓罐子翻倒！',
     getRules: () => [
       '豆子罐懸掛在兩側支點上，隨豆子越堆越高、重心上移，罐子會越來越容易失去平衡。',
       '每回合可選擇放 1 顆豆（穩健）或 2 顆豆（高風險），並點擊罐口左／中／右位置配重投放。',

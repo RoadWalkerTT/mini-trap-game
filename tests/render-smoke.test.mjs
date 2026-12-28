@@ -9,6 +9,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { GAME_FACTORIES } from '../js/games/registry.js';
+import { pointInPoly, drawIsoBox } from '../js/games/iso25d.js';
 
 function createMockCanvas(width = 360, height = 440) {
   const noop = () => {};
@@ -29,6 +30,7 @@ function createMockCanvas(width = 360, height = 440) {
     arc: noop,
     ellipse: noop,
     rect: noop,
+    fillRect: noop,
     roundRect: noop,
     clip: noop,
     fill: noop,
@@ -134,4 +136,25 @@ test('All 9 game controllers mount, render Classic & Advanced modes, run AI move
       assert.equal(rafQueue.length, 0, `${game.id} (${ruleMode}) must not schedule new RAF after unmount`);
     }
   }
+});
+
+test('iso25d: pointInPoly and drawIsoBox hitPoly accurately pick 3D isometric prism faces', () => {
+  const canvas = createMockCanvas(640, 460);
+  const ctx = canvas.getContext('2d');
+  const proj = (x, y, z) => ({
+    x: 320 + (x - y) * 24,
+    y: 360 + (x + y) * 11 - z * 18,
+  });
+
+  const geom = drawIsoBox(
+    ctx,
+    proj,
+    { x: 0, y: 0, z: 0, dx: 3, dy: 1, dz: 1 },
+    { topLight: '#FFF', topDark: '#EEE', left: '#DDD', right: '#CCC', stroke: '#999' }
+  );
+
+  assert.equal(geom.hitPoly.length, 6);
+  assert.equal(pointInPoly(geom.center.x, geom.center.y, geom.hitPoly), true);
+  assert.equal(pointInPoly(geom.topCenter.x, geom.topCenter.y, geom.hitPoly), true);
+  assert.equal(pointInPoly(10, 10, geom.hitPoly), false);
 });

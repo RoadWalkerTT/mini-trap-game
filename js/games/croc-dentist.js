@@ -1,8 +1,14 @@
 /**
- * Crocodile Dentist (咬人鱷魚) — Breathing Jaw, Springy Teeth & Starburst CHOMP
+ * Crocodile Dentist (咬人鱷魚) — True 2.5D Molded Tabletop Plastic Toy & 3D Cuboid Teeth
+ * Features:
+ * - Sculpted 3D molded plastic lower jaw with extruded outer wall thickness & studio table shadow
+ * - Recessed 3D crimson oral cavity with sculpted glossy tongue ridge
+ * - 13 individual 3D cuboid plastic teeth (Top/Front/Side faces) that visibly sink into recessed gum sockets
+ * - Hinged 3D upper snout with spherical eye domes, nostrils, upper fangs & dramatic chomp slam
  */
 
 import { CanvasStageHost } from './canvas-base.js';
+import { drawStudioShadow, drawObliqueBox, drawGlossySphere } from './iso25d.js';
 import {
   CROC_TOOTH_COUNT,
   createCrocState,
@@ -79,85 +85,176 @@ export function createCrocDentistController() {
     }
 
     const cx = w / 2;
-    const cy = h * 0.56;
-    const mouthW = Math.min(280, w * 0.76);
-    const mouthH = Math.min(150, h * 0.31);
+    const cy = h * 0.57;
+    const mouthW = Math.min(284, w * 0.77);
+    const mouthH = Math.min(148, h * 0.30);
 
-    ctx.fillStyle = 'rgba(16, 140, 96, 0.16)';
-    ctx.beginPath();
-    ctx.ellipse(cx, cy + mouthH * 0.92, mouthW * 0.82, 26, 0, 0, Math.PI * 2);
-    ctx.fill();
+    // Tabletop studio shadow
+    drawStudioShadow(ctx, cx, cy + mouthH * 0.94, mouthW * 0.84, 30, 0.22);
 
-    // Lower jaw
-    ctx.fillStyle = '#22C55E';
+    // 1. 3D Extruded Molded Plastic Lower Jaw Side Wall (depth thickness below rim!)
+    const wallGrad = ctx.createLinearGradient(cx - mouthW * 0.8, cy, cx + mouthW * 0.8, cy + mouthH);
+    wallGrad.addColorStop(0, '#16A34A');
+    wallGrad.addColorStop(0.5, '#15803D');
+    wallGrad.addColorStop(1, '#14532D');
+    ctx.fillStyle = wallGrad;
     ctx.strokeStyle = '#FFFFFF';
-    ctx.lineWidth = 3;
+    ctx.lineWidth = 2.6;
     ctx.beginPath();
-    ctx.ellipse(cx, cy + 28, mouthW * 0.78, mouthH * 0.78, 0, 0, Math.PI * 2);
+    ctx.ellipse(cx, cy + 44, mouthW * 0.79, mouthH * 0.78, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
 
-    ctx.fillStyle = '#FB7185';
+    // 2. Top Molded Rim of Lower Jaw (sunlit green plastic bevel)
+    const rimGrad = ctx.createLinearGradient(cx, cy - mouthH * 0.5, cx, cy + mouthH);
+    rimGrad.addColorStop(0, '#4ADE80');
+    rimGrad.addColorStop(1, '#22C55E');
+    ctx.fillStyle = rimGrad;
+    ctx.strokeStyle = '#DCFCE7';
+    ctx.lineWidth = 2.4;
     ctx.beginPath();
-    ctx.ellipse(cx, cy + 22, mouthW * 0.64, mouthH * 0.58, 0, 0, Math.PI * 2);
+    ctx.ellipse(cx, cy + 26, mouthW * 0.78, mouthH * 0.76, 0, 0, Math.PI * 2);
     ctx.fill();
+    ctx.stroke();
 
-    ctx.fillStyle = '#FDA4AF';
+    // 3. Recessed 3D Crimson Oral Cavity & Inner Gum Depth
+    const cavityGrad = ctx.createRadialGradient(cx, cy + 6, 12, cx, cy + 24, mouthW * 0.68);
+    cavityGrad.addColorStop(0, '#9F1239');
+    cavityGrad.addColorStop(0.55, '#E11D48');
+    cavityGrad.addColorStop(1, '#FB7185');
+    ctx.fillStyle = cavityGrad;
+    ctx.strokeStyle = '#BE123C';
+    ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.ellipse(cx, cy + 32, mouthW * 0.38, mouthH * 0.32, 0, 0, Math.PI * 2);
+    ctx.ellipse(cx, cy + 22, mouthW * 0.65, mouthH * 0.59, 0, 0, Math.PI * 2);
     ctx.fill();
+    ctx.stroke();
 
-    // 13 Lower Teeth with springy press animation
+    // Sculpted 3D glossy pink tongue cushion
+    const tongueGrad = ctx.createRadialGradient(cx - 14, cy + 24, 6, cx, cy + 32, mouthW * 0.42);
+    tongueGrad.addColorStop(0, '#FFE4E6');
+    tongueGrad.addColorStop(0.5, '#FDA4AF');
+    tongueGrad.addColorStop(1, '#F43F5E');
+    ctx.fillStyle = tongueGrad;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy + 32, mouthW * 0.37, mouthH * 0.30, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // Central tongue groove
+    ctx.strokeStyle = 'rgba(159, 18, 57, 0.28)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy + 16);
+    ctx.lineTo(cx, cy + 46);
+    ctx.stroke();
+
+    // 4. 13 Individual 3D Cuboid Teeth sorted back-to-front by screen Y (Painter's Algorithm!)
     const rx = mouthW * 0.55;
     const ry = mouthH * 0.48;
     const toothW = Math.min(20, Math.max(13, Math.round(mouthW * 0.072)));
 
+    const toothEntries = [];
     for (let i = 0; i < CROC_TOOTH_COUNT; i++) {
       const t = i / (CROC_TOOTH_COUNT - 1);
       const angle = Math.PI * 0.08 + t * Math.PI * 0.84;
-      const tx = cx - Math.cos(angle) * rx;
-      const ty = cy + 16 + Math.sin(angle) * ry;
-      const tooth = state.teeth[i];
-      const isHov = hoveredTooth === i && !tooth.pressed && interactive;
+      toothEntries.push({
+        id: i,
+        tx: cx - Math.cos(angle) * rx,
+        ty: cy + 18 + Math.sin(angle) * ry,
+      });
+    }
+    toothEntries.sort((a, b) => a.ty - b.ty);
 
-      const animP = toothPressAnim.has(i) ? toothPressAnim.get(i) : 1;
-      const toothH = tooth.pressed
-        ? 22 - 14 * animP
-        : isHov
-          ? 25
-          : 22;
+    for (const te of toothEntries) {
+      const tooth = state.teeth[te.id];
+      const isHov = hoveredTooth === te.id && !tooth.pressed && interactive;
+      const animP = toothPressAnim.has(te.id) ? toothPressAnim.get(te.id) : 1;
+      const extH = tooth.pressed ? 17 - 14 * animP : isHov ? 21 : 17;
 
-      ctx.save();
-      ctx.translate(tx, ty);
-      ctx.fillStyle = tooth.pressed ? '#CBD5E1' : isHov ? '#FFF0F6' : '#FFFFFF';
-      ctx.strokeStyle = isHov ? '#EC4899' : '#94A3B8';
-      ctx.lineWidth = isHov ? 2.4 : 1.6;
+      // Recessed dark pink gum socket base
+      ctx.fillStyle = '#881337';
       ctx.beginPath();
-      ctx.roundRect(-toothW / 2, -toothH + 6, toothW, toothH, 6);
+      ctx.ellipse(te.tx, te.ty + 2, toothW * 0.62, 6, 0, 0, Math.PI * 2);
       ctx.fill();
-      ctx.stroke();
-      ctx.restore();
+
+      // 3D Extruded glossy white plastic tooth prism
+      drawObliqueBox(
+        ctx,
+        te.tx - toothW / 2,
+        te.ty - 4,
+        toothW,
+        11,
+        extH,
+        tooth.pressed
+          ? {
+              topLight: '#E2E8F0',
+              topDark: '#CBD5E1',
+              frontTop: '#CBD5E1',
+              frontBottom: '#94A3B8',
+              sideShade: 'rgba(15,23,42,0.12)',
+              stroke: '#64748B',
+            }
+          : isHov
+            ? {
+                topLight: '#FFF0F6',
+                topDark: '#FBCFE8',
+                frontTop: '#F9A8D4',
+                frontBottom: '#EC4899',
+                sideShade: 'rgba(157,23,77,0.15)',
+                stroke: '#DB2777',
+              }
+            : {
+                topLight: '#FFFFFF',
+                topDark: '#F1F5F9',
+                frontTop: '#E2E8F0',
+                frontBottom: '#CBD5E1',
+                sideShade: 'rgba(51,65,85,0.12)',
+                stroke: '#94A3B8',
+              },
+        { radius: 4, shadow: !tooth.pressed, shadowDx: 3, shadowDy: 3 }
+      );
 
       if (!tooth.pressed) {
-        toothHitBoxes.push({ id: i, x: tx, y: ty - 6, r: 17 });
+        toothHitBoxes.push({ id: te.id, x: te.tx, y: te.ty - 10, r: 17 });
       }
     }
 
-    // Breathing idle motion on upper jaw
+    // 5. Hinged 3D Sculpted Upper Snout hovering obliquely above the mouth
     const breathOffset = state.chomped ? 0 : Math.sin(now * 0.0036) * 4;
-    const upperY = cy - mouthH * 0.92 + breathOffset + jawCloseAnim * (mouthH * 1.12);
-    const upperSquash = 1 - jawCloseAnim * 0.12;
+    const upperY = cy - mouthH * 0.92 + breathOffset + jawCloseAnim * (mouthH * 1.14);
+    const upperSquash = 1 - jawCloseAnim * 0.14;
 
     ctx.save();
     ctx.translate(cx, upperY);
     ctx.scale(1, upperSquash);
 
-    const snoutGrad = ctx.createLinearGradient(0, -56, 0, 44);
-    snoutGrad.addColorStop(0, '#4ADE80');
-    snoutGrad.addColorStop(1, '#16A34A');
+    // 3D Conical Upper Fangs casting shadows
+    for (let f = -4; f <= 4; f++) {
+      const fx = f * (mouthW * 0.14);
+      ctx.fillStyle = '#CBD5E1';
+      ctx.beginPath();
+      ctx.moveTo(fx - 6, 15);
+      ctx.lineTo(fx + 2, 34);
+      ctx.lineTo(fx + 7, 15);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      ctx.moveTo(fx - 7, 14);
+      ctx.lineTo(fx, 32);
+      ctx.lineTo(fx + 5, 14);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // 3D Molded Upper Snout Outer Dome
+    const snoutGrad = ctx.createRadialGradient(-mouthW * 0.22, -26, 10, 0, -4, mouthW * 0.85);
+    snoutGrad.addColorStop(0, '#86EFAC');
+    snoutGrad.addColorStop(0.55, '#22C55E');
+    snoutGrad.addColorStop(1, '#15803D');
     ctx.fillStyle = snoutGrad;
     ctx.strokeStyle = '#FFFFFF';
-    ctx.lineWidth = 3;
+    ctx.lineWidth = 2.8;
     ctx.beginPath();
     ctx.ellipse(0, 0, mouthW * 0.72, 54, 0, Math.PI, Math.PI * 2);
     ctx.lineTo(mouthW * 0.72, 16);
@@ -166,51 +263,62 @@ export function createCrocDentistController() {
     ctx.fill();
     ctx.stroke();
 
-    ctx.fillStyle = '#FFFFFF';
-    for (let f = -4; f <= 4; f++) {
-      const fx = f * (mouthW * 0.14);
-      ctx.beginPath();
-      ctx.moveTo(fx - 7, 16);
-      ctx.lineTo(fx, 32);
-      ctx.lineTo(fx + 7, 16);
-      ctx.closePath();
-      ctx.fill();
-    }
+    // Glossy plastic ridge highlight across snout
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.42)';
+    ctx.lineWidth = 4;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.arc(0, 4, mouthW * 0.56, Math.PI * 1.15, Math.PI * 1.85);
+    ctx.stroke();
 
-    [-46, 46].forEach((ex) => {
-      ctx.fillStyle = '#22C55E';
-      ctx.strokeStyle = '#FFFFFF';
-      ctx.lineWidth = 2.5;
-      ctx.beginPath();
-      ctx.arc(ex, -46, 22, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
+    // Raised 3D Spherical Eye Domes
+    [-48, 48].forEach((ex) => {
+      drawGlossySphere(ctx, ex, -46, 22, {
+        light: '#86EFAC',
+        mid: '#22C55E',
+        dark: '#15803D',
+        stroke: '#FFFFFF',
+        lineWidth: 2.2,
+      });
 
-      ctx.fillStyle = '#FFFFFF';
-      ctx.beginPath();
-      ctx.arc(ex, -46, 14, 0, Math.PI * 2);
-      ctx.fill();
+      drawGlossySphere(ctx, ex, -46, 13.5, {
+        light: '#FFFFFF',
+        mid: '#F8FAFC',
+        dark: '#CBD5E1',
+        stroke: '#16A34A',
+        lineWidth: 1.4,
+      });
 
       if (state.chomped) {
-        ctx.strokeStyle = '#1E293B';
+        ctx.strokeStyle = '#0F172A';
         ctx.lineWidth = 3;
         ctx.beginPath();
         ctx.arc(ex, -44, 7, Math.PI, Math.PI * 2);
         ctx.stroke();
       } else {
         const glanceX = Math.sin(now * 0.002) * 3;
-        ctx.fillStyle = '#1E293B';
+        ctx.fillStyle = '#0F172A';
         ctx.beginPath();
         ctx.arc(ex + glanceX, -45, 6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#FFFFFF';
+        ctx.beginPath();
+        ctx.arc(ex + glanceX - 2, -47, 2, 0, Math.PI * 2);
         ctx.fill();
       }
     });
 
-    ctx.fillStyle = '#15803D';
-    ctx.beginPath();
-    ctx.ellipse(-22, -4, 5, 3, 0, 0, Math.PI * 2);
-    ctx.ellipse(22, -4, 5, 3, 0, 0, Math.PI * 2);
-    ctx.fill();
+    // Raised 3D nostril bumps
+    [-22, 22].forEach((nx) => {
+      ctx.fillStyle = '#15803D';
+      ctx.beginPath();
+      ctx.ellipse(nx, -4, 6.5, 4, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#052E16';
+      ctx.beginPath();
+      ctx.ellipse(nx, -3, 3.8, 2.2, 0, 0, Math.PI * 2);
+      ctx.fill();
+    });
 
     ctx.restore();
 
@@ -242,7 +350,8 @@ export function createCrocDentistController() {
   }
 
   function hitTooth(pos) {
-    for (const t of toothHitBoxes) {
+    for (let i = toothHitBoxes.length - 1; i >= 0; i--) {
+      const t = toothHitBoxes[i];
       if (Math.hypot(pos.x - t.x, pos.y - t.y) <= t.r) return t.id;
     }
     return null;
@@ -256,7 +365,7 @@ export function createCrocDentistController() {
     categoryLabel: '輪流觸發機關',
     supportsAdvanced: false,
     badgeText: '每回合按 1 顆牙',
-    getTurnHint: () => '點擊鱷魚下排任意 1 顆白色牙齒，祈禱別按到痛牙！',
+    getTurnHint: () => '點擊立體鱷魚下排任意 1 顆白色牙齒，祈禱別按到痛牙！',
     getRules: () => [
       '鱷魚下排共有 13 顆牙齒，其中隨機 1 顆是會痛的蛀牙。',
       '玩家輪流按下 1 顆尚未按下的牙齒，規則零門檻、節奏明快。',

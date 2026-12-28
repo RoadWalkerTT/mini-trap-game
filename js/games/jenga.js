@@ -1,8 +1,15 @@
 /**
- * Jenga (疊疊樂) — 2.5D Wooden Tower with Smooth Pull-and-Stack Tween & Optional Top-Slot Choice
+ * Jenga (疊疊樂) — True Alternating-Axis 2.5D Isometric Wooden Tower
+ * Features:
+ * - Authentic crossed X/Y isometric wood blocks (Top / Left-front / Right-front faces)
+ * - Painter's Algorithm back-to-front depth sorting & pixel-accurate 3D polygon picking
+ * - Tactile hover slide-out preview along the block's true extraction axis
+ * - Smooth 3D flying pull-and-stack arc animation onto the isometric top layer
+ * - Optional Advanced Mode top-slot selector
  */
 
 import { CanvasStageHost } from './canvas-base.js';
+import { drawStudioShadow, drawIsoBox, pointInPoly } from './iso25d.js';
 import {
   createJengaState,
   evaluateJengaStability,
@@ -11,19 +18,57 @@ import {
   chooseJengaAIMove,
 } from '../engines/jenga-engine.js';
 
+const WOOD_THEMES = {
+  x: {
+    topLight: '#FBE5C8',
+    topDark: '#E6BC89',
+    left: '#D69F64',
+    right: '#B57B40',
+    stroke: '#8F5B28',
+  },
+  y: {
+    topLight: '#F7D9B4',
+    topDark: '#DEAE76',
+    left: '#CE965A',
+    right: '#AC7238',
+    stroke: '#8F5B28',
+  },
+  hover: {
+    topLight: '#FFE0EE',
+    topDark: '#FF9EC7',
+    left: '#F26CA4',
+    right: '#C9447C',
+    stroke: '#9D174D',
+  },
+  selected: {
+    topLight: '#FEF08A',
+    topDark: '#FACC15',
+    left: '#EAB308',
+    right: '#CA8A04',
+    stroke: '#854D0E',
+  },
+  locked: {
+    topLight: '#F1D4B0',
+    topDark: '#D8AD7C',
+    left: '#C5925D',
+    right: '#A4713D',
+    stroke: '#8B5E34',
+  },
+};
+
 export function createJengaController() {
   let host = null;
   let api = null;
   let state = null;
-  let ruleMode = 'classic'; // 'classic' (auto-stack) | 'advanced' (pick top slot)
+  let ruleMode = 'classic';
   let wobbleEnabled = true;
   let interactive = true;
   let hoveredBlock = null;
-  let blockHitBoxes = [];
+  let blockHitPolys = [];
   let renderedBlocks = [];
   let topSlotBtns = [];
-  let pendingPull = null; // { level, slot, startX, startY, w, h } when ruleMode === 'advanced'
-  let flyingBlock = null; // smooth slide-out -> arc-to-top tween animation!
+  let pendingPull = null;
+  let flyingBlock = null;
   let fallingPieces = [];
   let visualSway = 0;
 
@@ -40,11 +85,69 @@ export function createJengaController() {
     });
   }
 
-  function commitPull(level, slot, stackSlot = null, srcBox = null) {
+  function getIsoMetrics(w, h) {
+    const totalLevels = Math.max(12, state.layers.length + (state.topRow.slots.some(Boolean) ? 1 : 0) + 1);
+    const maxW = Math.min(w * 0.44, 240);
+    const uX = Math.max(16, Math.min(28, maxW / 6.2));
+    const uY = uX * 0.44;
+    const availH = h * 0.72;
+    const uZ = Math.max(13, Math.min(22, availH / (totalLevels + 1.5)));
+    return {
+      cx: w / 2,
+      baseY: h * 0.85,
+      uX,
+      uY,
+      uZ,
+    };
+  }
+
+  function makeProj(m, swayRad = 0) {
+    const cos = Math.cos(swayRad);
+    const sin = Math.sin(swayRad);
+    return (lx, ly, lz) => {
+      // Shift around tower center (1.5, 1.5)
+      const cx3 = lx - 1.5;
+      const cy3 = ly - 1.5;
+      const rawX = (cx3 - cy3) * m.uX;
+      const rawY = (cx3 + cy3) * m.uY - lz * m.uZ;
+      return {
+        x: m.cx + rawX * cos - rawY * sin,
+        y: m.baseY + rawX * sin + rawY * cos,
+      };
+    };
+  }
+
+  function blockBoxCoords(level, slot, axis, slideOut = 0) {
+    const gap = 0.045;
+    if (axis === 'x') {
+      return {
+        x: 0 + slideOut,
+        y: slot + gap,
+        z: level,
+        dx: 3,
+        dy: 1 - gap * 2,
+        dz: 0.92,
+      };
+    }
+    return {
+      x: slot + gap,
+      y: 0 + slideOut,
+      z: level,
+      dx: 1 - gap * 2,
+      dy: 3,
+      dz: 0.92,
+    };
+  }
+
+  function commitPull(level, slot, stackSlot = null) {
     if (state.collapsed) return;
     interactive = false;
     pendingPull = null;
     api.onBusy(true);
+
+    const srcLayer = state.layers[level];
+    const srcAxis = srcLayer ? srcLayer.axis : 'x';
+    const destAxis = state.topRow.axis;
 
     const res = pullJengaBlock(state, level, slot, stackSlot);
     if (!res.ok) {
@@ -56,16 +159,17 @@ export function createJengaController() {
     if (res.collapsed) {
       api.audio.playPuppyFall();
       fallingPieces = renderedBlocks
-        .filter((box) => box.level >= res.evaluation.collapseLayer)
-        .map((box) => ({
-          x: box.x,
-          y: box.y,
-          w: box.w,
-          h: box.h,
-          vx: res.evaluation.collapseDir * (90 + Math.random() * 170) + (Math.random() - 0.5) * 60,
-          vy: -40 - Math.random() * 110,
-          rot: 0,
-          vRot: (Math.random() - 0.5) * 7,
+        .filter((b) => b.level >= res.evaluation.collapseLayer)
+        .map((b) => ({
+          x: b.center.x,
+          y: b.center.y,
+          w: b.uX * 2.2,
+          h: b.uZ * 0.95,
+          vx: res.evaluation.collapseDir * (95 + Math.random() * 175) + (Math.random() - 0.5) * 65,
+          vy: -55 - Math.random() * 115,
+          rot: (Math.random() - 0.5) * 0.5,
+          vRot: (Math.random() - 0.5) * 7.5,
+          axis: b.axis,
         }));
       api.onLog(`${api.getCurrentPlayer().name} 抽出第 ${level + 1} 層木塊，整座積木塔失去重心倒塌！`);
       emitTelemetry();
@@ -75,27 +179,13 @@ export function createJengaController() {
 
     api.audio.playWoodTap(0.95 + Math.random() * 0.15);
 
-    // Smooth 380ms slide-out -> fly-up -> land-on-top tween animation!
-    const w = host.width;
-    const h = host.height;
-    const cx = w / 2;
-    const baseY = h * 0.86;
-    const totalLevels = state.layers.length + (state.topRow.slots.some(Boolean) ? 1 : 0);
-    const layerH = Math.max(18, Math.min(26, Math.floor((h * 0.68) / Math.max(12, totalLevels))));
-    const towerW = Math.min(186, w * 0.34);
-    const slotW = towerW / 3;
-    const endX = cx - towerW / 2 + res.placedSlot * slotW + 2;
-    const endY = baseY - 6 - (res.placedLevel + 1) * layerH + 1;
-
     flyingBlock = {
-      startX: srcBox ? srcBox.x : cx,
-      startY: srcBox ? srcBox.y : baseY - (level + 1) * layerH,
-      endX,
-      endY,
-      w: slotW - 4,
-      h: layerH - 2,
+      startBox: blockBoxCoords(level, slot, srcAxis, 0.35),
+      endBox: blockBoxCoords(res.placedLevel, res.placedSlot, destAxis, 0),
+      srcAxis,
+      destAxis,
       startTime: performance.now(),
-      duration: 360,
+      duration: 380,
       done: false,
     };
 
@@ -104,134 +194,105 @@ export function createJengaController() {
     emitTelemetry();
   }
 
-  function drawWoodBlock(ctx, x, y, w, h, hovered, locked, isEndGrain, isSelected = false) {
-    // 2.5D extruded side shadow for tactile wooden depth
-    ctx.fillStyle = 'rgba(120, 72, 24, 0.22)';
-    ctx.beginPath();
-    ctx.roundRect(x + 3, y + 3, w, h, 4);
-    ctx.fill();
-
-    const grad = ctx.createLinearGradient(x, y, x, y + h);
-    if (isSelected) {
-      grad.addColorStop(0, '#FDE68A');
-      grad.addColorStop(1, '#F59E0B');
-    } else if (hovered) {
-      grad.addColorStop(0, '#FFD4E6');
-      grad.addColorStop(1, '#F48FB8');
-    } else if (isEndGrain) {
-      grad.addColorStop(0, '#F8DCB6');
-      grad.addColorStop(1, '#DDA86D');
-    } else {
-      grad.addColorStop(0, '#EBC592');
-      grad.addColorStop(1, '#CA945A');
-    }
-    ctx.beginPath();
-    ctx.roundRect(x, y, w, h, 4);
-    ctx.fillStyle = grad;
-    ctx.fill();
-    ctx.lineWidth = hovered || isSelected ? 2.2 : 1.3;
-    ctx.strokeStyle = isSelected ? '#B45309' : hovered ? '#EC4899' : locked ? '#B7834D' : '#A9743E';
-    ctx.stroke();
-
-    // Specular highlight & grain line
-    ctx.beginPath();
-    ctx.moveTo(x + 5, y + 3);
-    ctx.lineTo(x + w - 5, y + 3);
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.45)';
-    ctx.lineWidth = 1.2;
-    ctx.stroke();
-
-    ctx.beginPath();
-    ctx.moveTo(x + 5, y + h * 0.56);
-    ctx.lineTo(x + w - 5, y + h * 0.56);
-    ctx.strokeStyle = 'rgba(120, 72, 24, 0.16)';
-    ctx.lineWidth = 1;
-    ctx.stroke();
-  }
-
   function draw(ctx, now, w, h) {
     ctx.clearRect(0, 0, w, h);
-    blockHitBoxes = [];
+    blockHitPolys = [];
     renderedBlocks = [];
     topSlotBtns = [];
     if (!state) return;
 
-    const cx = w / 2;
-    const baseY = h * 0.86;
+    const m = getIsoMetrics(w, h);
     const ev = evaluateJengaStability(state);
     const targetSway = state.collapsed
-      ? state.collapseDir * 0.35
+      ? state.collapseDir * 0.34
       : wobbleEnabled
-        ? Math.sin(now * 0.004) * ev.sway * 0.045 + state.swayAngle * 0.6
-        : state.swayAngle * 0.4;
+        ? Math.sin(now * 0.004) * ev.sway * 0.042 + state.swayAngle * 0.55
+        : state.swayAngle * 0.35;
     visualSway += (targetSway - visualSway) * 0.12;
 
-    // Tabletop pedestal
-    ctx.fillStyle = 'rgba(180, 62, 114, 0.16)';
-    ctx.beginPath();
-    ctx.ellipse(cx, baseY + 12, 140, 26, 0, 0, Math.PI * 2);
-    ctx.fill();
+    // Grounded tabletop studio shadow
+    drawStudioShadow(ctx, m.cx, m.baseY + m.uY * 1.4, m.uX * 4.4, m.uY * 3.1, 0.2);
 
-    ctx.fillStyle = '#F7E7D5';
-    ctx.strokeStyle = '#D5B594';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.roundRect(cx - 120, baseY - 6, 240, 22, 10);
-    ctx.fill();
-    ctx.stroke();
+    // 3D Isometric Wooden Plinth Pedestal (stationary on table)
+    const staticProj = makeProj(m, 0);
+    drawIsoBox(
+      ctx,
+      staticProj,
+      { x: -0.55, y: -0.55, z: -0.72, dx: 4.1, dy: 4.1, dz: 0.72 },
+      {
+        topLight: '#FFF5EB',
+        topDark: '#ECD7C2',
+        left: '#DBBE9F',
+        right: '#C2A07D',
+        stroke: '#A9845E',
+      },
+      { lineWidth: 1.5 }
+    );
 
-    const totalLevels = state.layers.length + (state.topRow.slots.some(Boolean) ? 1 : 0);
-    const layerH = Math.max(18, Math.min(26, Math.floor((h * 0.68) / Math.max(12, totalLevels))));
-    const towerW = Math.min(186, w * 0.34);
-    const slotW = towerW / 3;
+    // Subtle tower base contact shadow on the plinth
+    drawStudioShadow(ctx, m.cx, m.baseY, m.uX * 2.95, m.uY * 2.1, 0.16);
+
+    const proj = makeProj(m, state.collapsed ? 0 : visualSway);
     const maxPullLevel = state.layers.length - 2;
-
-    ctx.save();
-    ctx.translate(cx, baseY - 6);
-    if (!state.collapsed) ctx.rotate(visualSway);
-
     const renderLevels = state.topRow.slots.some(Boolean)
       ? [...state.layers, { level: state.layers.length, ...state.topRow, isTopIncomplete: true }]
       : state.layers;
 
+    // Painter's Algorithm: bottom level to top level, back slot (0) to front slot (2)
     for (const layer of renderLevels) {
       if (state.collapsed && layer.level >= state.collapseLayer) continue;
-      const y = -(layer.level + 1) * layerH;
       const isPullable = !state.collapsed && !layer.isTopIncomplete && layer.level <= maxPullLevel;
 
       for (let s = 0; s < 3; s++) {
         if (!layer.slots[s]) continue;
-        const bx = -towerW / 2 + s * slotW;
-        const isHov = hoveredBlock && hoveredBlock.level === layer.level && hoveredBlock.slot === s && interactive && !pendingPull;
-        const isSel = pendingPull && pendingPull.level === layer.level && pendingPull.slot === s;
-        const liftY = isHov || isSel ? -3 : 0;
 
-        drawWoodBlock(ctx, bx + 2, y + liftY + 1, slotW - 4, layerH - 2, isHov, !isPullable, layer.axis === 'x', isSel);
-        const box = {
+        const isHov =
+          hoveredBlock &&
+          hoveredBlock.level === layer.level &&
+          hoveredBlock.slot === s &&
+          interactive &&
+          !pendingPull;
+        const isSel = pendingPull && pendingPull.level === layer.level && pendingPull.slot === s;
+
+        const slideOut = isSel ? 0.55 : isHov ? 0.36 : 0;
+        const box = blockBoxCoords(layer.level, s, layer.axis, slideOut);
+        const palette = isSel
+          ? WOOD_THEMES.selected
+          : isHov
+            ? WOOD_THEMES.hover
+            : !isPullable
+              ? WOOD_THEMES.locked
+              : (WOOD_THEMES[layer.axis] || WOOD_THEMES.y);
+
+        const geom = drawIsoBox(ctx, proj, box, palette, {
+          lineWidth: isHov || isSel ? 1.8 : 1.15,
+          grainAxis: layer.axis === 'x' ? 'x' : 'y',
+        });
+
+        const entry = {
           level: layer.level,
           slot: s,
-          x: cx + bx + 2,
-          y: baseY - 6 + y + 1,
-          w: slotW - 4,
-          h: layerH - 2,
+          axis: layer.axis,
+          hitPoly: geom.hitPoly,
+          center: geom.center,
+          uX: m.uX,
+          uZ: m.uZ,
         };
-        renderedBlocks.push(box);
-        if (isPullable) blockHitBoxes.push(box);
+        renderedBlocks.push(entry);
+        if (isPullable) blockHitPolys.push(entry);
       }
     }
 
-    ctx.restore();
-
-    // Advanced mode: interactive top-slot placement buttons after picking a block
+    // Advanced mode: top-slot selection buttons
     if (pendingPull && interactive && !state.collapsed) {
       const openSlots = getOpenTopSlots(state);
       const labels = ['疊頂層左', '疊頂層中', '疊頂層右'];
       const bw = 92;
       const gap = 10;
-      const startX = cx - (openSlots.length * bw + (openSlots.length - 1) * gap) / 2;
+      const startX = m.cx - (openSlots.length * bw + (openSlots.length - 1) * gap) / 2;
       openSlots.forEach((slotIdx, i) => {
         const bx = startX + i * (bw + gap);
-        const by = 16;
+        const by = 14;
         ctx.beginPath();
         ctx.roundRect(bx, by, bw, 34, 17);
         ctx.fillStyle = '#EC4899';
@@ -249,14 +310,24 @@ export function createJengaController() {
       });
     }
 
-    // Smooth flying pull-and-stack animation
+    // Smooth 3D Isometric flying pull-and-stack block
     if (flyingBlock) {
       const t = Math.min(1, (now - flyingBlock.startTime) / flyingBlock.duration);
       const ease = 1 - Math.pow(1 - t, 3);
-      const arcX = Math.sin(t * Math.PI) * 95;
-      const fx = flyingBlock.startX + (flyingBlock.endX - flyingBlock.startX) * ease + arcX;
-      const fy = flyingBlock.startY + (flyingBlock.endY - flyingBlock.startY) * ease - Math.sin(t * Math.PI) * 35;
-      drawWoodBlock(ctx, fx, fy, flyingBlock.w, flyingBlock.h, true, false, true);
+      const useDest = t >= 0.45;
+      const curBox = useDest ? flyingBlock.endBox : flyingBlock.startBox;
+      const arcOut = Math.sin(t * Math.PI) * 2.6;
+      const zLift = flyingBlock.startBox.z + (flyingBlock.endBox.z - flyingBlock.startBox.z) * ease + Math.sin(t * Math.PI) * 1.4;
+      const animBox = {
+        x: flyingBlock.startBox.x + (flyingBlock.endBox.x - flyingBlock.startBox.x) * ease + (flyingBlock.srcAxis === 'x' ? arcOut : 0),
+        y: flyingBlock.startBox.y + (flyingBlock.endBox.y - flyingBlock.startBox.y) * ease + (flyingBlock.srcAxis === 'y' ? arcOut : 0),
+        z: zLift,
+        dx: curBox.dx,
+        dy: curBox.dy,
+        dz: curBox.dz,
+      };
+      drawIsoBox(ctx, proj, animBox, WOOD_THEMES.hover, { lineWidth: 1.6 });
+
       if (t >= 1 && !flyingBlock.done) {
         flyingBlock.done = true;
         flyingBlock = null;
@@ -264,20 +335,35 @@ export function createJengaController() {
       }
     }
 
-    // Falling collapse pieces
+    // Tumbling 3D collapsed wood pieces
     for (const fp of fallingPieces) {
       ctx.save();
-      ctx.translate(fp.x + fp.w / 2, fp.y + fp.h / 2);
+      ctx.translate(fp.x, fp.y);
       ctx.rotate(fp.rot);
-      drawWoodBlock(ctx, -fp.w / 2, -fp.h / 2, fp.w, fp.h, false, false, true);
+      ctx.fillStyle = '#B57B40';
+      ctx.beginPath();
+      ctx.roundRect(-fp.w / 2 + 3, -fp.h / 2 + 4, fp.w, fp.h, 3);
+      ctx.fill();
+      const g = ctx.createLinearGradient(0, -fp.h / 2, 0, fp.h / 2);
+      g.addColorStop(0, '#FBE5C8');
+      g.addColorStop(1, '#D69F64');
+      ctx.fillStyle = g;
+      ctx.strokeStyle = '#8F5B28';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.roundRect(-fp.w / 2, -fp.h / 2, fp.w, fp.h, 3);
+      ctx.fill();
+      ctx.stroke();
       ctx.restore();
     }
   }
 
   function hitTest(pos) {
-    for (let i = blockHitBoxes.length - 1; i >= 0; i--) {
-      const b = blockHitBoxes[i];
-      if (pos.x >= b.x && pos.x <= b.x + b.w && pos.y >= b.y && pos.y <= b.y + b.h) return b;
+    // Check front-to-back (reverse painter's order) for exact 3D occlusion picking!
+    for (let i = blockHitPolys.length - 1; i >= 0; i--) {
+      if (pointInPoly(pos.x, pos.y, blockHitPolys[i].hitPoly)) {
+        return blockHitPolys[i];
+      }
     }
     return null;
   }
@@ -301,9 +387,9 @@ export function createJengaController() {
     getTurnHint: () =>
       ruleMode === 'advanced' && pendingPull
         ? '請點擊上方選擇將木塊疊放至頂層左／中／右位置'
-        : '點擊下方任意 1 根木塊抽出並疊上頂端（最頂層不可抽）',
+        : '點擊 2.5D 積木塔下方任意 1 根木塊抽出並疊上頂端（最頂層不可抽）',
     getRules: () => [
-      '輪流從積木塔下方抽出 1 根木塊並疊放至最頂層（最高完整層與未滿頂層不可抽）。',
+      '輪流從立體交錯的積木塔下方抽出 1 根木塊並疊放至最頂層（最高完整層與未滿頂層不可抽）。',
       '引擎即時計算每層上方累積重心；若重心偏移出該層剩餘支撐範圍，整座塔立刻倒塌。',
       ruleMode === 'advanced'
         ? '【進階規則】抽出木塊後可自行挑選疊放至頂層左／中／右空位，刻意製造偏心陷阱！'
@@ -328,7 +414,7 @@ export function createJengaController() {
           if (pendingPull) {
             const chosenSlot = hitTopSlotBtn(pos);
             if (chosenSlot !== null) {
-              commitPull(pendingPull.level, pendingPull.slot, chosenSlot, pendingPull);
+              commitPull(pendingPull.level, pendingPull.slot, chosenSlot);
               return;
             }
           }
@@ -339,7 +425,7 @@ export function createJengaController() {
             api.audio.playPlasticClick(1.1);
             api.onHintRefresh();
           } else {
-            commitPull(hit.level, hit.slot, null, hit);
+            commitPull(hit.level, hit.slot, null);
           }
         },
         onUpdate: (dt) => {
@@ -360,6 +446,7 @@ export function createJengaController() {
       host = null;
     },
     startRound({ wobbleEnabled: w, ruleMode: rm = 'classic' }) {
+      host?.clearTimers();
       wobbleEnabled = w;
       ruleMode = rm;
       state = createJengaState(11);
@@ -381,8 +468,7 @@ export function createJengaController() {
     triggerAIMove(player) {
       const move = chooseJengaAIMove(state, player.aiLevel);
       if (move) {
-        const src = renderedBlocks.find((b) => b.level === move.level && b.slot === move.slot) || null;
-        commitPull(move.level, move.slot, move.stackSlot, src);
+        commitPull(move.level, move.slot, move.stackSlot);
       }
     },
   };

@@ -1,9 +1,16 @@
 /**
- * ICECOOL (冰酷企鵝) — Upgraded with Frost Skid Trails, Wall Sparkles, Facing Rotation,
- * and Phase 3 Advanced Non-Symmetric Mode (風紀股長抓人 vs 翹課企鵝搶魚)!
+ * ICECOOL (冰酷企鵝) — True 2.5D Oblique 3/4 School Box-in-Box Tabletop Arena
+ * Features:
+ * - Oblique 3/4 tabletop projection (TILT_Y = 0.68) matching Mini Trap Game's studio perspective
+ * - Extruded 3D nested cardboard box walls with cast ice-floor shadows & visible doorways
+ * - Unified Painter's Algorithm depth-sorting (walls, golden fish tokens & tumbler penguins sorted by Y;
+ *   jumping penguins soar cleanly OVER the 3D walls!)
+ * - Glossy 3D roly-poly tumbler penguins with velocity tilt, frost skid trails & wall ice sparkles
+ * - Phase 3 Advanced Non-Symmetric Mode (風紀股長抓人 vs 翹課企鵝搶魚)
  */
 
 import { CanvasStageHost, PLAYER_HEX_COLORS } from './canvas-base.js';
+import { drawStudioShadow, drawObliqueBox, drawGlossySphere } from './iso25d.js';
 import {
   CAMPUS_W,
   CAMPUS_H,
@@ -16,6 +23,9 @@ import {
   stepIcecoolPhysics,
   chooseIcecoolAIMove,
 } from '../engines/icecool-engine.js';
+
+const TILT_Y = 0.68;
+const WALL_HEIGHT_3D = 24;
 
 export function createIcecoolController() {
   let host = null;
@@ -30,18 +40,31 @@ export function createIcecoolController() {
   let skidTrails = [];
   let sparkles = [];
 
-  function getScaleTransform() {
-    const padX = 16;
-    const padY = 16;
-    const scale = Math.min((host.width - padX * 2) / CAMPUS_W, (host.height - padY * 2) / CAMPUS_H);
+  function getObliqueTransform() {
+    const padX = 18;
+    const padTop = 34; // room for extruded 3D back box rim + jumping penguins
+    const padBottom = 28; // room for extruded 3D front box wall + studio shadow
+    const scaleX = (host.width - padX * 2) / CAMPUS_W;
+    const scaleY = (host.height - padTop - padBottom) / (CAMPUS_H * TILT_Y);
+    const scale = Math.min(scaleX, scaleY);
     const ox = (host.width - CAMPUS_W * scale) / 2;
-    const oy = (host.height - CAMPUS_H * scale) / 2;
+    const oy = padTop + (host.height - padTop - padBottom - CAMPUS_H * scale * TILT_Y) / 2;
     return { scale, ox, oy };
   }
 
+  function toScreen(cx, cy, cz = 0, tf = getObliqueTransform()) {
+    return {
+      x: tf.ox + cx * tf.scale,
+      y: tf.oy + cy * tf.scale * TILT_Y - cz * tf.scale,
+    };
+  }
+
   function toCampus(pos) {
-    const { scale, ox, oy } = getScaleTransform();
-    return { x: (pos.x - ox) / scale, y: (pos.y - oy) / scale };
+    const tf = getObliqueTransform();
+    return {
+      x: (pos.x - tf.ox) / tf.scale,
+      y: (pos.y - tf.oy) / (tf.scale * TILT_Y),
+    };
   }
 
   function emitTelemetry() {
@@ -104,10 +127,9 @@ export function createIcecoolController() {
 
     if (!state || !state.moving) return;
 
-    // Leave frost skid trails behind moving penguins on the ice!
     for (const p of state.penguins) {
       if (p.z === 0 && Math.hypot(p.vx, p.vy) > 55 && skidTrails.length < 90) {
-        skidTrails.push({ x: p.x, y: p.y, r: 4 + Math.random() * 2, life: 0.7 });
+        skidTrails.push({ x: p.x, y: p.y, r: 4 + Math.random() * 2, life: 0.72 });
       }
     }
 
@@ -170,83 +192,247 @@ export function createIcecoolController() {
     }
   }
 
+  function drawFishToken25D(ctx, f, now, tf) {
+    const sc = tf.scale;
+    const bob = Math.sin(now * 0.006 + f.id) * 3;
+    const floorPt = toScreen(f.x, f.y, 0, tf);
+    const bodyPt = toScreen(f.x, f.y, 7 + bob * 0.5, tf);
+
+    // Cast floor reflection shadow on the ice
+    ctx.fillStyle = 'rgba(2, 132, 199, 0.22)';
+    ctx.beginPath();
+    ctx.ellipse(floorPt.x + 2, floorPt.y + 2, FISH_R * sc * 0.9, FISH_R * sc * 0.42, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 3D Gold Token Depth Slab
+    ctx.save();
+    ctx.translate(bodyPt.x, bodyPt.y);
+    ctx.scale(sc, sc);
+
+    ctx.fillStyle = '#B45309';
+    ctx.beginPath();
+    ctx.ellipse(-2, 3.5, 11.5, 7.2, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    const fishGrad = ctx.createLinearGradient(-12, -7, 14, 7);
+    fishGrad.addColorStop(0, '#FEF08A');
+    fishGrad.addColorStop(0.5, '#F59E0B');
+    fishGrad.addColorStop(1, '#D97706');
+    ctx.fillStyle = fishGrad;
+    ctx.strokeStyle = '#FFFFFF';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.ellipse(-2, 0, 11, 7, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.moveTo(8, 0);
+    ctx.lineTo(15, -6);
+    ctx.lineTo(15, 6);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#FFFFFF';
+    ctx.beginPath();
+    ctx.arc(-6, -2, 1.8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function drawTumblerPenguin25D(ctx, p, now, tf) {
+    const sc = tf.scale;
+    const isActive = p.playerIdx === activePlayerIdx && interactive && !state.moving;
+    const pColor = PLAYER_HEX_COLORS[p.playerIdx % 4];
+    const floorPt = toScreen(p.x, p.y, 0, tf);
+    const bodyPt = toScreen(p.x, p.y, p.z * 0.95 + 8, tf);
+
+    // Ice floor contact shadow (shrinks dramatically as penguin vaults over 3D walls!)
+    const shFactor = Math.max(0.45, 1 - p.z * 0.009);
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.26)';
+    ctx.beginPath();
+    ctx.ellipse(
+      floorPt.x + p.z * 0.14 * sc,
+      floorPt.y + 3 * sc,
+      PENGUIN_R * sc * shFactor,
+      PENGUIN_R * sc * TILT_Y * shFactor,
+      0,
+      0,
+      Math.PI * 2
+    );
+    ctx.fill();
+
+    // Active turn pulsing ring projected onto tilted ice floor!
+    if (isActive) {
+      const rPulse = (PENGUIN_R + 7 + Math.sin(now * 0.008) * 3) * sc;
+      ctx.strokeStyle = pColor;
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.ellipse(floorPt.x, floorPt.y, rPulse, rPulse * TILT_Y, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    ctx.save();
+    ctx.globalAlpha = p.tagged ? 0.45 : 1;
+    ctx.translate(bodyPt.x, bodyPt.y);
+    const jumpScale = sc * (1 + p.z * 0.006);
+    ctx.scale(jumpScale, jumpScale);
+
+    // Dynamic roly-poly lean into sliding velocity!
+    const lean = Math.max(-0.28, Math.min(0.28, p.vx * 0.0006));
+    ctx.rotate(lean);
+
+    // Weighted roly-poly 3D lower tumbler base
+    drawGlossySphere(ctx, 0, 4, PENGUIN_R * 0.94, {
+      light: '#FFFFFF',
+      mid: pColor,
+      dark: '#1E293B',
+      stroke: p.role === 'catcher' ? '#FACC15' : '#FFFFFF',
+      lineWidth: p.role === 'catcher' ? 3 : 2,
+    });
+
+    // Glossy snow-white penguin belly patch
+    ctx.fillStyle = '#FFFFFF';
+    ctx.beginPath();
+    ctx.ellipse(Math.cos(p.facing) * 3.5, 4, PENGUIN_R * 0.52, PENGUIN_R * 0.48, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Rounded 3D Penguin Head sitting on top of tumbler body
+    drawGlossySphere(ctx, 0, -10, PENGUIN_R * 0.68, {
+      light: '#F8FAFC',
+      mid: pColor,
+      dark: '#0F172A',
+      stroke: p.role === 'catcher' ? '#FACC15' : '#FFFFFF',
+      lineWidth: 1.8,
+    });
+
+    // Face features turned gently toward facing direction
+    const fx = Math.cos(p.facing) * 4.5;
+    const fy = Math.sin(p.facing) * 2.2;
+    ctx.fillStyle = '#FFFFFF';
+    ctx.beginPath();
+    ctx.ellipse(fx, -9 + fy * 0.5, 7, 5.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#0F172A';
+    ctx.beginPath();
+    ctx.arc(fx - 2.8, -10.5 + fy * 0.5, 1.8, 0, Math.PI * 2);
+    ctx.arc(fx + 2.8, -10.5 + fy * 0.5, 1.8, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 3D Orange Beak
+    ctx.fillStyle = '#FB923C';
+    ctx.strokeStyle = '#C2410C';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(fx - 3, -7 + fy * 0.5);
+    ctx.lineTo(fx + 3, -7 + fy * 0.5);
+    ctx.lineTo(fx + Math.cos(p.facing) * 5, -4 + fy);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Score / Role floating badge
+    ctx.fillStyle = p.role === 'catcher' ? '#DC2626' : '#0F172A';
+    ctx.beginPath();
+    ctx.arc(13, -18, 9.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#FDE047';
+    ctx.font = '800 9.5px ui-rounded, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(p.role === 'catcher' ? '抓' : String(p.score), 13, -18);
+
+    ctx.restore();
+  }
+
   function draw(ctx, now, w, h) {
     ctx.clearRect(0, 0, w, h);
     if (!state) return;
 
-    const { scale, ox, oy } = getScaleTransform();
-    ctx.save();
-    ctx.translate(ox, oy);
-    ctx.scale(scale, scale);
+    const tf = getObliqueTransform();
+    const sc = tf.scale;
+    const boxX = tf.ox + 12 * sc;
+    const boxY = tf.oy + 12 * sc * TILT_Y;
+    const boxW = (CAMPUS_W - 24) * sc;
+    const boxH = (CAMPUS_H - 24) * sc * TILT_Y;
+    const outerDepth = 18 * sc;
 
-    ctx.fillStyle = '#E0F2FE';
-    ctx.strokeStyle = '#38BDF8';
-    ctx.lineWidth = 8;
+    // 1. Studio tabletop drop shadow beneath the entire 2.5D School Box Arena
+    drawStudioShadow(ctx, w / 2, boxY + boxH + outerDepth * 0.85, boxW * 0.52, 24 * sc, 0.22);
+
+    // 2. Extruded 3D Outer Cardboard Box Rim Wall (front skirt beneath ice floor)
+    const outerWallGrad = ctx.createLinearGradient(boxX, boxY + boxH, boxX + boxW, boxY + boxH + outerDepth);
+    outerWallGrad.addColorStop(0, '#0284C7');
+    outerWallGrad.addColorStop(0.5, '#0369A1');
+    outerWallGrad.addColorStop(1, '#075985');
+    ctx.fillStyle = outerWallGrad;
     ctx.beginPath();
-    ctx.roundRect(12, 12, CAMPUS_W - 24, CAMPUS_H - 24, 18);
+    ctx.roundRect(boxX - 4 * sc, boxY + 6 * sc, boxW + 8 * sc, boxH + outerDepth, 14 * sc);
+    ctx.fill();
+
+    // 3. Shiny Tilted Ice Floor Plane
+    const iceGrad = ctx.createLinearGradient(boxX, boxY, boxX + boxW, boxY + boxH);
+    iceGrad.addColorStop(0, '#F0F9FF');
+    iceGrad.addColorStop(0.5, '#E0F2FE');
+    iceGrad.addColorStop(1, '#BAE6FD');
+    ctx.fillStyle = iceGrad;
+    ctx.strokeStyle = '#38BDF8';
+    ctx.lineWidth = 4 * sc;
+    ctx.beginPath();
+    ctx.roundRect(boxX, boxY, boxW, boxH, 12 * sc);
     ctx.fill();
     ctx.stroke();
 
-    ctx.strokeStyle = 'rgba(56, 189, 248, 0.16)';
-    ctx.lineWidth = 1.5;
+    // Back elevated 3D outer wall rim (top border has real thickness!)
+    drawObliqueBox(
+      ctx,
+      boxX - 2 * sc,
+      boxY - 2 * sc,
+      boxW + 4 * sc,
+      8 * sc,
+      WALL_HEIGHT_3D * sc * 0.85,
+      {
+        topLight: '#FFFFFF',
+        topDark: '#E0F2FE',
+        frontTop: '#7DD3FC',
+        frontBottom: '#38BDF8',
+        stroke: '#0284C7',
+      },
+      { radius: 4 * sc, shadow: true, shadowDx: 0, shadowDy: 6 * sc }
+    );
+
+    // Ice floor grid lines projected in oblique 3/4 space
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.20)';
+    ctx.lineWidth = 1.2;
     for (let x = 60; x < CAMPUS_W - 20; x += 56) {
+      const a = toScreen(x, 16, 0, tf);
+      const b = toScreen(x, CAMPUS_H - 16, 0, tf);
       ctx.beginPath();
-      ctx.moveTo(x, 16);
-      ctx.lineTo(x, CAMPUS_H - 16);
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
       ctx.stroke();
     }
     for (let y = 60; y < CAMPUS_H - 20; y += 56) {
+      const a = toScreen(16, y, 0, tf);
+      const b = toScreen(CAMPUS_W - 16, y, 0, tf);
       ctx.beginPath();
-      ctx.moveTo(16, y);
-      ctx.lineTo(CAMPUS_W - 16, y);
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
       ctx.stroke();
     }
 
-    // Frost skid trails on ice
+    // Frost skid trails on tilted ice floor
     for (const t of skidTrails) {
-      ctx.fillStyle = `rgba(255, 255, 255, ${Math.max(0, t.life) * 0.75})`;
+      const pt = toScreen(t.x, t.y, 0, tf);
+      ctx.fillStyle = `rgba(255, 255, 255, ${Math.max(0, t.life) * 0.8})`;
       ctx.beginPath();
-      ctx.arc(t.x, t.y, t.r, 0, Math.PI * 2);
+      ctx.ellipse(pt.x, pt.y, t.r * sc, t.r * sc * TILT_Y, 0, 0, Math.PI * 2);
       ctx.fill();
     }
 
-    for (const wall of CAMPUS_WALLS) {
-      ctx.fillStyle = '#FFFFFF';
-      ctx.strokeStyle = '#0284C7';
-      ctx.lineWidth = 2.5;
-      ctx.beginPath();
-      ctx.roundRect(wall.x, wall.y, wall.w, wall.h, 5);
-      ctx.fill();
-      ctx.stroke();
-    }
-
-    for (const f of state.fish) {
-      if (f.collected) continue;
-      const bob = Math.sin(now * 0.006 + f.id) * 2.5;
-      ctx.save();
-      ctx.translate(f.x, f.y + bob);
-      ctx.fillStyle = 'rgba(250, 204, 21, 0.28)';
-      ctx.beginPath();
-      ctx.arc(0, 0, FISH_R + 5, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.fillStyle = '#F59E0B';
-      ctx.strokeStyle = '#FFFFFF';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.ellipse(-2, 0, 11, 7, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.moveTo(8, 0);
-      ctx.lineTo(15, -6);
-      ctx.lineTo(15, 6);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-      ctx.restore();
-    }
-
+    // Drag aim vector projected on tilted ice floor
     const activeP = state.penguins[activePlayerIdx];
     if (dragging && activeP && dragCur) {
       const pullX = activeP.x - dragCur.x;
@@ -258,106 +444,95 @@ export function createIcecoolController() {
       const nx = rawMag > 0.1 ? pullX / rawMag : 0;
       const ny = rawMag > 0.1 ? pullY / rawMag : 0;
 
+      const pStart = toScreen(activeP.x, activeP.y, 4, tf);
+      const pEnd = toScreen(activeP.x + nx * mag * 1.45, activeP.y + ny * mag * 1.45, 4, tf);
+
       ctx.strokeStyle = isJump ? '#F59E0B' : '#EC4899';
-      ctx.lineWidth = 4;
+      ctx.lineWidth = 3.5;
       ctx.setLineDash([7, 6]);
       ctx.beginPath();
-      ctx.moveTo(activeP.x, activeP.y);
-      ctx.lineTo(activeP.x + nx * mag * 1.45, activeP.y + ny * mag * 1.45);
+      ctx.moveTo(pStart.x, pStart.y);
+      ctx.lineTo(pEnd.x, pEnd.y);
       ctx.stroke();
       ctx.setLineDash([]);
 
       ctx.fillStyle = isJump ? '#F59E0B' : '#EC4899';
       ctx.beginPath();
-      ctx.roundRect(activeP.x - 42, activeP.y - 44, 84, 22, 11);
+      ctx.roundRect(pStart.x - 42, pStart.y - 52, 84, 22, 11);
       ctx.fill();
       ctx.fillStyle = '#FFFFFF';
       ctx.font = '800 11px ui-rounded, sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(isJump ? '跳牆蓄力！' : `力道 ${Math.round(power * 100)}%`, activeP.x, activeP.y - 33);
+      ctx.fillText(isJump ? '跳牆蓄力！' : `力道 ${Math.round(power * 100)}%`, pStart.x, pStart.y - 41);
     }
 
-    // Penguins
+    // 4. Unified Painter's Algorithm Depth-Sorted Pass (3D Walls, Golden Fish, Tumbler Penguins!)
+    const drawQueue = [];
+
+    for (const wall of CAMPUS_WALLS) {
+      drawQueue.push({
+        sortY: wall.y + wall.h,
+        draw: () => {
+          const tl = toScreen(wall.x, wall.y, 0, tf);
+          drawObliqueBox(
+            ctx,
+            tl.x,
+            tl.y,
+            wall.w * sc,
+            wall.h * sc * TILT_Y,
+            WALL_HEIGHT_3D * sc,
+            {
+              topLight: '#FFFFFF',
+              topDark: '#F0F9FF',
+              frontTop: '#BAE6FD',
+              frontBottom: '#7DD3FC',
+              sideShade: 'rgba(2, 132, 199, 0.20)',
+              stroke: '#0284C7',
+            },
+            { radius: 3 * sc, shadow: true, shadowDx: 7 * sc, shadowDy: 6 * sc }
+          );
+        },
+      });
+    }
+
+    for (const f of state.fish) {
+      if (f.collected) continue;
+      drawQueue.push({
+        sortY: f.y,
+        draw: () => drawFishToken25D(ctx, f, now, tf),
+      });
+    }
+
     for (const p of state.penguins) {
-      const isActive = p.playerIdx === activePlayerIdx && interactive && !state.moving;
-      const pColor = PLAYER_HEX_COLORS[p.playerIdx % 4];
-
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.22)';
-      ctx.beginPath();
-      ctx.ellipse(p.x, p.y + 4, PENGUIN_R * Math.max(0.55, 1 - p.z * 0.008), PENGUIN_R * 0.65, 0, 0, Math.PI * 2);
-      ctx.fill();
-
-      if (isActive) {
-        const rPulse = PENGUIN_R + 7 + Math.sin(now * 0.008) * 3;
-        ctx.strokeStyle = pColor;
-        ctx.lineWidth = 2.5;
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, rPulse, 0, Math.PI * 2);
-        ctx.stroke();
-      }
-
-      ctx.save();
-      ctx.globalAlpha = p.tagged ? 0.45 : 1;
-      ctx.translate(p.x, p.y - p.z * 0.85);
-      const jumpScale = 1 + p.z * 0.008;
-      ctx.scale(jumpScale, jumpScale);
-
-      // Rotate head/beak gently toward movement direction
-      ctx.save();
-      ctx.rotate(p.facing + Math.PI / 2);
-
-      ctx.fillStyle = pColor;
-      ctx.strokeStyle = p.role === 'catcher' ? '#FACC15' : '#FFFFFF';
-      ctx.lineWidth = p.role === 'catcher' ? 3.5 : 2.5;
-      ctx.beginPath();
-      ctx.arc(0, 0, PENGUIN_R, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-
-      ctx.fillStyle = '#FFFFFF';
-      ctx.beginPath();
-      ctx.arc(0, -1, PENGUIN_R * 0.58, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.fillStyle = '#0F172A';
-      ctx.beginPath();
-      ctx.arc(-4.5, -5, 2.2, 0, Math.PI * 2);
-      ctx.arc(4.5, -5, 2.2, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.fillStyle = '#FB923C';
-      ctx.beginPath();
-      ctx.moveTo(-3.5, -10);
-      ctx.lineTo(3.5, -10);
-      ctx.lineTo(0, -16);
-      ctx.closePath();
-      ctx.fill();
-      ctx.restore();
-
-      // Score / Role badge
-      ctx.fillStyle = p.role === 'catcher' ? '#DC2626' : '#0F172A';
-      ctx.beginPath();
-      ctx.arc(13, -13, 9.5, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#FDE047';
-      ctx.font = '800 9.5px ui-rounded, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(p.role === 'catcher' ? '抓' : String(p.score), 13, -13);
-
-      ctx.restore();
+      // Jumping penguins (z > 10) sort above all interior walls so they visibly soar OVER them!
+      drawQueue.push({
+        sortY: p.z > 10 ? CAMPUS_H + 100 + p.y : p.y + PENGUIN_R * 0.4,
+        draw: () => drawTumblerPenguin25D(ctx, p, now, tf),
+      });
     }
+
+    drawQueue.sort((a, b) => a.sortY - b.sortY);
+    for (const item of drawQueue) {
+      item.draw();
+    }
+
+    // 5. Front crisp translucent lip trim along bottom box edge
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.moveTo(boxX + 12 * sc, boxY + boxH);
+    ctx.lineTo(boxX + boxW - 12 * sc, boxY + boxH);
+    ctx.stroke();
 
     // Wall impact ice sparkles
     for (const s of sparkles) {
+      const pt = toScreen(s.x, s.y, 10, tf);
       ctx.fillStyle = `rgba(255, 255, 255, ${Math.max(0, s.life)})`;
       ctx.beginPath();
-      ctx.arc(s.x, s.y, 3, 0, Math.PI * 2);
+      ctx.arc(pt.x, pt.y, 3.2 * sc, 0, Math.PI * 2);
       ctx.fill();
     }
-
-    ctx.restore();
   }
 
   return {
@@ -373,14 +548,14 @@ export function createIcecoolController() {
       if (ruleMode === 'advanced') {
         const activeP = state?.penguins[activePlayerIdx];
         if (activeP?.role === 'catcher') {
-          return '【風紀股長回合】按住你的企鵝蓄力撞擊逮捕所有翹課企鵝！';
+          return '【風紀股長回合】按住你的 3D 企鵝蓄力撞擊逮捕所有翹課企鵝！';
         }
         return '【翹課企鵝回合】躲避風紀股長並彈射搶滿 4 條金魚勝出（超過 82% 可跳牆）！';
       }
-      return '按住你的企鵝往反方向拖曳蓄力並放開彈射（蓄力超過 82% 可跳過矮牆！）';
+      return '按住你的 3D 企鵝往反方向拖曳蓄力並放開彈射（蓄力超過 82% 可飛躍矮牆！）';
     },
     getRules: () => [
-      '按住自己代表色的企鵝往反方向拖曳瞄準，放開即在冰面校園滑行反彈；蓄力超過 82% 可觸發招牌「跳牆彈射」！',
+      '按住自己代表色的企鵝往反方向拖曳瞄準，放開即在 2.5D 立體冰面校園滑行反彈；蓄力超過 82% 可觸發招牌「跳牆彈射」！',
       ruleMode === 'advanced'
         ? '【進階規則：風紀股長抓人】1 號先手擔任風紀股長（黃框「抓」字徽章），撞到其他企鵝即可逮捕；其餘玩家需邊躲避邊搶滿 4 條魚勝出！'
         : '【標準規則：搶魚競速】全員同場競速搶魚，率先收集滿 5 條魚（或搶完 9 條魚最高分）獲勝！',
@@ -401,13 +576,13 @@ export function createIcecoolController() {
           if (pos.x < 0 || pos.y < 0 || pos.x > host.width || pos.y > host.height) return;
           const cp = toCampus(pos);
           const p = state.penguins[activePlayerIdx];
-          canvas.style.cursor = p && !p.tagged && Math.hypot(cp.x - p.x, cp.y - p.y) <= PENGUIN_R + 24 ? 'grab' : 'default';
+          canvas.style.cursor = p && !p.tagged && Math.hypot(cp.x - p.x, cp.y - p.y) <= PENGUIN_R + 26 ? 'grab' : 'default';
         },
         onPointerDown: (pos) => {
           if (!interactive || !state || state.moving) return;
           const cp = toCampus(pos);
           const p = state.penguins[activePlayerIdx];
-          if (p && !p.tagged && Math.hypot(cp.x - p.x, cp.y - p.y) <= PENGUIN_R + 34) {
+          if (p && !p.tagged && Math.hypot(cp.x - p.x, cp.y - p.y) <= PENGUIN_R + 36) {
             dragging = true;
             dragCur = cp;
             canvas.style.cursor = 'grabbing';
@@ -449,7 +624,6 @@ export function createIcecoolController() {
     setTurn({ player, playerIdx }) {
       activePlayerIdx = playerIdx;
       const p = state.penguins[playerIdx];
-      // Skip tagged runners cleanly in advanced mode
       if (p && p.tagged && state.winnerIdx === null) {
         interactive = false;
         host.schedule(() => api.onTurnComplete(), 160);

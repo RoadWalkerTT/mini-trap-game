@@ -1,5 +1,5 @@
 /* Tabletop Party Toybox — Offline Service Worker (Zero External Network) */
-const CACHE_NAME = 'party-toybox-v2';
+const CACHE_NAME = 'party-toybox-v3';
 
 const CORE_ASSETS = [
   './',
@@ -22,6 +22,7 @@ const CORE_ASSETS = [
   './js/engines/beans-engine.js',
   './js/engines/icecool-engine.js',
   './js/games/canvas-base.js',
+  './js/games/iso25d.js',
   './js/games/registry.js',
   './js/games/mini-trap-game.js',
   './js/games/jenga.js',

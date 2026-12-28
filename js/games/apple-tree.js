@@ -1,8 +1,14 @@
 /**
- * Arbos Apfel (搖搖蘋果樹) — Rocking Inverted-Pendulum Tree with Bouncing Apples & Hand-Recovery Mode
+ * Arbos Apfel (搖搖蘋果樹) — True 2.5D Turned-Wood Rocking Tree & Glossy 3D Apples/Leaves
+ * Features:
+ * - Turned-wood hemispherical rocking base with studio radial lighting & dynamic contact shadow
+ * - Multi-depth layered canopy (shaded back canopy + cylindrical 3D trunk + beveled branch pegs)
+ * - Recessed 3D wooden peg sockets with inner depth rim
+ * - Glossy 3D spherical red apples (bounce physics) & sculpted dual-tone 3D leaves (flutter drift)
  */
 
 import { CanvasStageHost } from './canvas-base.js';
+import { drawStudioShadow, drawGlossySphere } from './iso25d.js';
 import {
   createAppleTreeState,
   evaluateTreePhysics,
@@ -118,35 +124,63 @@ export function createAppleTreeController() {
     api.onTurnComplete();
   }
 
-  function drawTreePiece(ctx, x, y, type, alpha = 1) {
+  function drawTreePiece25D(ctx, x, y, type, alpha = 1) {
     ctx.save();
     ctx.globalAlpha = alpha;
     ctx.translate(x, y);
+
+    // Cast shadow onto branch peg
+    ctx.fillStyle = 'rgba(72, 34, 14, 0.22)';
+    ctx.beginPath();
+    ctx.ellipse(3, 12, 11, 4.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+
     if (type === 'apple') {
-      ctx.fillStyle = '#F43F5E';
-      ctx.strokeStyle = '#FFFFFF';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.arc(0, 2, 13, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      ctx.fillStyle = 'rgba(255,255,255,0.5)';
-      ctx.beginPath();
-      ctx.arc(-4, -2, 3.5, 0, Math.PI * 2);
-      ctx.fill();
+      drawGlossySphere(ctx, 0, 2, 13.5, {
+        light: '#FDA4AF',
+        mid: '#F43F5E',
+        dark: '#9F1239',
+        stroke: '#FFFFFF',
+        lineWidth: 1.8,
+      });
+      // Top stem dimple & wooden twig
       ctx.strokeStyle = '#78350F';
-      ctx.lineWidth = 2;
+      ctx.lineWidth = 2.4;
+      ctx.lineCap = 'round';
       ctx.beginPath();
       ctx.moveTo(0, -10);
-      ctx.lineTo(2, -16);
+      ctx.quadraticCurveTo(2, -15, 4, -17);
       ctx.stroke();
-    } else {
-      ctx.fillStyle = '#10B981';
-      ctx.strokeStyle = '#FFFFFF';
-      ctx.lineWidth = 2;
+      // Tiny green crown leaf
+      ctx.fillStyle = '#34D399';
       ctx.beginPath();
-      ctx.ellipse(0, 0, 14, 9, -0.35, 0, Math.PI * 2);
+      ctx.ellipse(6, -13, 5, 2.5, -0.4, 0, Math.PI * 2);
       ctx.fill();
+    } else {
+      // Sculpted 3D dual-tone wooden leaf with thickness underside
+      ctx.fillStyle = '#047857';
+      ctx.beginPath();
+      ctx.ellipse(2, 3, 15, 9.5, -0.35, 0, Math.PI * 2);
+      ctx.fill();
+
+      const leafGrad = ctx.createLinearGradient(-12, -8, 12, 8);
+      leafGrad.addColorStop(0, '#6EE7B7');
+      leafGrad.addColorStop(0.5, '#10B981');
+      leafGrad.addColorStop(1, '#059669');
+      ctx.fillStyle = leafGrad;
+      ctx.strokeStyle = '#FFFFFF';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 14.5, 9, -0.35, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Central leaf rib highlight
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.65)';
+      ctx.lineWidth = 1.3;
+      ctx.beginPath();
+      ctx.moveTo(-9, 3);
+      ctx.lineTo(9, -3);
       ctx.stroke();
     }
     ctx.restore();
@@ -210,52 +244,99 @@ export function createAppleTreeController() {
       if (!d.disabled) pieceBtns.push({ ...d, y: btnY, h: 34 });
     }
 
-    ctx.fillStyle = 'rgba(180, 62, 114, 0.14)';
-    ctx.beginPath();
-    ctx.ellipse(cx, pivotY + 16, 115, 20, 0, 0, Math.PI * 2);
-    ctx.fill();
+    // Dynamic tabletop studio contact shadow shifting with tilt
+    drawStudioShadow(ctx, cx + visualTilt * 36, pivotY + 22, 118, 22, 0.2);
 
     ctx.save();
     ctx.translate(cx, pivotY);
     ctx.rotate(visualTilt);
 
-    ctx.fillStyle = '#C98952';
-    ctx.strokeStyle = '#9C6231';
-    ctx.lineWidth = 2.5;
+    // 1. Multi-puff 2.5D back foliage silhouette (gives volumetric depth behind trunk)
+    const backPuffs = [
+      { x: -scaleX * 0.56, y: -scaleY * 0.72, r: scaleX * 0.52 },
+      { x: scaleX * 0.56, y: -scaleY * 0.72, r: scaleX * 0.52 },
+      { x: 0, y: -scaleY * 0.96, r: scaleX * 0.62 },
+    ];
+    for (const puff of backPuffs) {
+      const cg = ctx.createRadialGradient(puff.x - 18, puff.y - 20, 8, puff.x, puff.y, puff.r);
+      cg.addColorStop(0, 'rgba(167, 243, 208, 0.68)');
+      cg.addColorStop(0.7, 'rgba(52, 211, 153, 0.42)');
+      cg.addColorStop(1, 'rgba(16, 185, 129, 0.16)');
+      ctx.fillStyle = cg;
+      ctx.beginPath();
+      ctx.arc(puff.x, puff.y, puff.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // 2. Turned-Wood 3D Hemispherical Rocking Base
+    const baseGrad = ctx.createRadialGradient(-14, -6, 4, 0, 4, 42);
+    baseGrad.addColorStop(0, '#F6D3A8');
+    baseGrad.addColorStop(0.55, '#CA884F');
+    baseGrad.addColorStop(1, '#7D471D');
+    ctx.fillStyle = baseGrad;
+    ctx.strokeStyle = '#6E3C16';
+    ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.arc(0, -10, 34, 0, Math.PI);
+    ctx.arc(0, -10, 38, 0, Math.PI);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
 
-    const trunkGrad = ctx.createLinearGradient(-16, 0, 16, 0);
-    trunkGrad.addColorStop(0, '#B8733B');
-    trunkGrad.addColorStop(0.5, '#D79458');
-    trunkGrad.addColorStop(1, '#9B5B28');
-    ctx.fillStyle = trunkGrad;
+    // Top flat rim of the hemispherical wooden rocker (2.5D oblique ellipse!)
+    const rimGrad = ctx.createLinearGradient(-38, -10, 38, -10);
+    rimGrad.addColorStop(0, '#FCE3C2');
+    rimGrad.addColorStop(1, '#D1935A');
+    ctx.fillStyle = rimGrad;
     ctx.beginPath();
-    ctx.moveTo(-18, -10);
-    ctx.lineTo(-10, -scaleY * 1.12);
-    ctx.lineTo(10, -scaleY * 1.12);
-    ctx.lineTo(18, -10);
+    ctx.ellipse(0, -10, 38, 10, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // 3. 3D Cylindrical Tapered Wooden Trunk
+    const trunkGrad = ctx.createLinearGradient(-20, 0, 20, 0);
+    trunkGrad.addColorStop(0, '#F2C794');
+    trunkGrad.addColorStop(0.28, '#D79458');
+    trunkGrad.addColorStop(0.76, '#9B5B28');
+    trunkGrad.addColorStop(1, '#B8733B');
+    ctx.fillStyle = trunkGrad;
+    ctx.strokeStyle = '#7C451A';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(-20, -10);
+    ctx.lineTo(-10, -scaleY * 1.14);
+    ctx.lineTo(10, -scaleY * 1.14);
+    ctx.lineTo(20, -10);
     ctx.closePath();
     ctx.fill();
+    ctx.stroke();
 
-    ctx.fillStyle = 'rgba(167, 243, 208, 0.36)';
+    // Trunk top bevel cap
+    ctx.fillStyle = '#F6D3A8';
     ctx.beginPath();
-    ctx.ellipse(0, -scaleY * 0.78, scaleX * 1.08, scaleY * 0.50, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, -scaleY * 1.14, 10, 4, 0, 0, Math.PI * 2);
     ctx.fill();
+    ctx.stroke();
 
     const cos = Math.cos(visualTilt);
     const sin = Math.sin(visualTilt);
 
+    // 4. 3D Beveled Wooden Dowel Branches & Recessed Peg Sockets
     for (const s of state.sockets) {
       const sx = s.x * scaleX;
       const sy = -s.y * scaleY;
 
-      ctx.strokeStyle = '#B8733B';
-      ctx.lineWidth = 6;
+      // Shadowed branch underside
+      ctx.strokeStyle = '#7C451A';
+      ctx.lineWidth = 8.5;
       ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(0, sy + 22);
+      ctx.lineTo(sx, sy + 2);
+      ctx.stroke();
+
+      // Sunlit upper wooden dowel highlight
+      ctx.strokeStyle = '#DDA064';
+      ctx.lineWidth = 5.5;
       ctx.beginPath();
       ctx.moveTo(0, sy + 20);
       ctx.lineTo(sx, sy);
@@ -269,24 +350,31 @@ export function createAppleTreeController() {
       });
 
       if (s.item && !state.collapsed) {
-        drawTreePiece(ctx, sx, sy, s.item.type, 1);
+        drawTreePiece25D(ctx, sx, sy, s.item.type, 1);
       } else if (!s.item && !state.collapsed) {
         const isHov = hoveredSocketId === s.id && interactive;
+        // 3D wooden collar + dark recessed peg hole
         ctx.beginPath();
-        ctx.arc(sx, sy, isHov ? 14 : 10, 0, Math.PI * 2);
-        ctx.fillStyle = isHov ? 'rgba(236, 72, 153, 0.25)' : 'rgba(255, 255, 255, 0.9)';
+        ctx.ellipse(sx, sy + 1.5, isHov ? 14 : 11, isHov ? 11 : 8.5, 0, 0, Math.PI * 2);
+        ctx.fillStyle = isHov ? '#FCE7F3' : '#F6D3A8';
         ctx.fill();
-        ctx.lineWidth = isHov ? 2.5 : 1.8;
-        ctx.strokeStyle = isHov ? '#EC4899' : '#10B981';
+        ctx.lineWidth = isHov ? 2.4 : 1.6;
+        ctx.strokeStyle = isHov ? '#EC4899' : '#9C6231';
         ctx.stroke();
-        if (isHov) drawTreePiece(ctx, sx, sy, state.selectedPiece, 0.6);
+
+        ctx.beginPath();
+        ctx.ellipse(sx, sy + 1, 5.2, 3.6, 0, 0, Math.PI * 2);
+        ctx.fillStyle = isHov ? '#EC4899' : '#5C2F0E';
+        ctx.fill();
+
+        if (isHov) drawTreePiece25D(ctx, sx, sy, state.selectedPiece, 0.65);
       }
     }
 
     ctx.restore();
 
     for (const fi of fallenItems) {
-      drawTreePiece(ctx, fi.x, fi.y, fi.type, 1);
+      drawTreePiece25D(ctx, fi.x, fi.y, fi.type, 1);
     }
   }
 
@@ -316,7 +404,7 @@ export function createAppleTreeController() {
     getTurnHint: () =>
       ruleMode === 'advanced'
         ? '【進階收回制】掛完自己籃中的 2 蘋果＋2 樹葉即勝；晃落則收回籃中！'
-        : '先選上方紅蘋果（重）或綠樹葉（輕），再點擊空樹枝節點掛上',
+        : '先選上方紅蘋果（重）或綠樹葉（輕），再點擊立體木枝插孔掛上',
     getRules: () => [
       '樹幹底部為圓弧搖晃底座，越高層樹枝力臂越長，倒單擺失衡效應越強。',
       ruleMode === 'advanced'
@@ -353,13 +441,11 @@ export function createAppleTreeController() {
           const floorY = host.height * 0.87;
           for (const fi of fallenItems) {
             if (fi.type === 'leaf') {
-              // Fluttering gentle leaf drift
               fi.vy = Math.min(130, fi.vy + 180 * dt);
               fi.x += (fi.vx * 0.4 + Math.sin(now * 0.008 + fi.phase) * 45) * dt;
               fi.y = Math.min(floorY, fi.y + fi.vy * dt);
               if (fi.y >= floorY) fi.vx *= 0.7;
             } else {
-              // Bouncing apple physics
               fi.vy += 650 * dt;
               fi.x += fi.vx * dt;
               fi.y += fi.vy * dt;

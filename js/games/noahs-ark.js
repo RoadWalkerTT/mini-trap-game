@@ -1,8 +1,14 @@
 /**
- * Noah's Ark (諾亞方舟) — Rocking Boat with Detailed Animal Characters, Splash Particles & Hand-Recovery Mode
+ * Noah's Ark (諾亞方舟) — True 2.5D Oblique Wooden Toy Ark & Extruded Wooden Animal Figurines
+ * Features:
+ * - 3-layer parallax ocean swells with specular wave crests
+ * - Oblique 3D wooden ark with visible recessed planked top deck, lapstrake hull bevels, and 3D cabin
+ * - Chunky 3D extruded wooden tabletop animal blocks (birch thickness + painted face + cast deck shadows)
+ * - Ocean splash particles & Phase 3 authentic Hand-Recovery mode
  */
 
 import { CanvasStageHost } from './canvas-base.js';
+import { drawStudioShadow } from './iso25d.js';
 import {
   createArkState,
   getActiveArkCard,
@@ -45,13 +51,13 @@ export function createNoahsArkController() {
   }
 
   function spawnSplash(x, y) {
-    for (let i = 0; i < 6; i++) {
+    for (let i = 0; i < 8; i++) {
       splashDroplets.push({
         x,
         y,
-        vx: (Math.random() - 0.5) * 140,
-        vy: -90 - Math.random() * 120,
-        r: 3 + Math.random() * 3.5,
+        vx: (Math.random() - 0.5) * 155,
+        vy: -95 - Math.random() * 130,
+        r: 3 + Math.random() * 3.8,
         life: 1,
       });
     }
@@ -64,8 +70,8 @@ export function createNoahsArkController() {
     api.onBusy(true);
 
     const cx = host.width / 2;
-    const pivotY = host.height * 0.77 - 8;
-    const deckHalfW = Math.min(205, host.width * 0.35);
+    const pivotY = host.height * 0.77 - 10;
+    const deckHalfW = Math.min(208, host.width * 0.36);
     const cos = Math.cos(visualTilt);
     const sin = Math.sin(visualTilt);
 
@@ -81,13 +87,13 @@ export function createNoahsArkController() {
       const side = res.spillSide || res.physics.spillSide || 1;
       for (const p of res.fallenItems) {
         const lx = p.x * deckHalfW;
-        const ly = -40 - p.size * 0.75 - p.stackY * 34;
+        const ly = -44 - p.size * 0.75 - p.stackY * 34;
         spilledParticles.push({
           ...p,
           px: cx + lx * cos - ly * sin,
           py: pivotY + lx * sin + ly * cos,
-          vx: side * (100 + Math.random() * 130),
-          vy: -70 - Math.random() * 90,
+          vx: side * (100 + Math.random() * 135),
+          vy: -75 - Math.random() * 95,
           rot: visualTilt,
           vRot: side * (3 + Math.random() * 4),
           splashed: false,
@@ -136,33 +142,66 @@ export function createNoahsArkController() {
     api.onTurnComplete();
   }
 
-  function drawAnimalSprite(ctx, animal, x, y, alpha = 1) {
+  /**
+   * 2.5D Chunky Extruded Wooden Animal Figurine (painted face + natural birch wood side extrusion)
+   */
+  function drawAnimalFigurine25D(ctx, animal, x, y, alpha = 1, drawShadow = true) {
     ctx.save();
     ctx.globalAlpha = alpha;
     ctx.translate(x, y);
 
     const r = animal.size;
-    // Distinctive silhouette features per species!
+    const extX = 6;
+    const extY = -5;
+
+    if (drawShadow) {
+      ctx.fillStyle = 'rgba(72, 34, 14, 0.24)';
+      ctx.beginPath();
+      ctx.ellipse(2, r * 0.72, r * 0.92, r * 0.28, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // 1. Extruded birch-wood 3D back/side depth slab
+    ctx.fillStyle = '#D6A46D';
+    ctx.strokeStyle = '#8F5B28';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.roundRect(-r * 0.95 + extX, -r * 0.85 + extY, r * 1.9, r * 1.55, 10);
+    ctx.fill();
+    ctx.stroke();
+
+    // Connecting top-right wooden bevel corner
+    ctx.fillStyle = '#F2CEA0';
+    ctx.beginPath();
+    ctx.moveTo(-r * 0.85, -r * 0.85);
+    ctx.lineTo(-r * 0.85 + extX, -r * 0.85 + extY);
+    ctx.lineTo(r * 0.85 + extX, -r * 0.85 + extY);
+    ctx.lineTo(r * 0.85, -r * 0.85);
+    ctx.closePath();
+    ctx.fill();
+
+    // 2. Species ears / mane with wooden depth
     ctx.fillStyle = animal.color;
     ctx.strokeStyle = '#FFFFFF';
-    ctx.lineWidth = 2.2;
+    ctx.lineWidth = 2;
 
     if (animal.id === 'lion') {
-      // Fluffy mane ring
+      ctx.fillStyle = '#B45309';
+      ctx.beginPath();
+      ctx.arc(extX * 0.65, -2 + extY * 0.65, r * 1.08, 0, Math.PI * 2);
+      ctx.fill();
       ctx.fillStyle = '#D97706';
       ctx.beginPath();
       ctx.arc(0, -2, r * 1.08, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
     } else if (animal.id === 'bunny') {
-      // Tall bunny ears
       ctx.beginPath();
       ctx.ellipse(-r * 0.42, -r * 1.15, r * 0.24, r * 0.56, -0.15, 0, Math.PI * 2);
       ctx.ellipse(r * 0.42, -r * 1.15, r * 0.24, r * 0.56, 0.15, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
     } else if (animal.id === 'elephant') {
-      // Big floppy elephant ears
       ctx.beginPath();
       ctx.ellipse(-r * 0.95, -r * 0.15, r * 0.42, r * 0.56, 0, 0, Math.PI * 2);
       ctx.ellipse(r * 0.95, -r * 0.15, r * 0.42, r * 0.56, 0, 0, Math.PI * 2);
@@ -176,12 +215,26 @@ export function createNoahsArkController() {
       ctx.stroke();
     }
 
-    // Main body token
-    ctx.fillStyle = animal.id === 'panda' ? '#FFFFFF' : animal.color;
+    // 3. Glossy painted front wooden face
+    const faceGrad = ctx.createLinearGradient(-r, -r, r, r);
+    if (animal.id === 'panda') {
+      faceGrad.addColorStop(0, '#FFFFFF');
+      faceGrad.addColorStop(1, '#E2E8F0');
+    } else {
+      faceGrad.addColorStop(0, animal.color);
+      faceGrad.addColorStop(1, animal.color);
+    }
+    ctx.fillStyle = faceGrad;
     ctx.beginPath();
     ctx.roundRect(-r * 0.95, -r * 0.85, r * 1.9, r * 1.55, 10);
     ctx.fill();
     ctx.stroke();
+
+    // Soft top-left specular gloss across painted wooden face
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.24)';
+    ctx.beginPath();
+    ctx.roundRect(-r * 0.82, -r * 0.74, r * 1.64, r * 0.48, 6);
+    ctx.fill();
 
     // Species markings
     if (animal.id === 'panda') {
@@ -230,20 +283,21 @@ export function createNoahsArkController() {
 
     const cx = w / 2;
     const waterY = h * 0.77;
-    const deckHalfW = Math.min(205, w * 0.35);
+    const deckHalfW = Math.min(208, w * 0.36);
     const activeCard = getActiveArkCard(state, activePlayerIdx);
 
     const waveBob = wobbleEnabled && !state.spilled ? Math.sin(now * 0.0038) * 0.025 : 0;
     const targetTilt = state.spilled ? state.spillSide * 0.85 : state.tiltRad + waveBob;
     visualTilt += (targetTilt - visualTilt) * 0.12;
 
+    // Top HUD card for active animal
     if (activeCard && !state.spilled) {
       ctx.save();
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.94)';
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.95)';
       ctx.strokeStyle = '#FBCFE2';
       ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.roundRect(cx - 132, 14, 264, 58, 16);
+      ctx.roundRect(cx - 134, 14, 268, 58, 16);
       ctx.fill();
       ctx.stroke();
 
@@ -251,16 +305,28 @@ export function createNoahsArkController() {
       ctx.font = '700 12px sans-serif';
       ctx.textAlign = 'left';
       const subText = ruleMode === 'advanced' ? `手牌出牌（剩 ${state.hands[activePlayerIdx]?.length || 0} 張）：` : '本回合放置動物：';
-      ctx.fillText(subText, cx - 114, 34);
+      ctx.fillText(subText, cx - 116, 34);
       ctx.fillStyle = '#EC4899';
       ctx.font = '800 16px ui-rounded, sans-serif';
-      ctx.fillText(`${activeCard.name}  (${activeCard.weight} kg)`, cx - 114, 56);
+      ctx.fillText(`${activeCard.name}  (${activeCard.weight} kg)`, cx - 116, 56);
 
-      drawAnimalSprite(ctx, { ...activeCard, size: 15 }, cx + 98, 45);
+      drawAnimalFigurine25D(ctx, { ...activeCard, size: 14 }, cx + 96, 46, 1, false);
       ctx.restore();
     }
 
-    // Ocean waves behind boat
+    // Far parallax ocean layer
+    ctx.fillStyle = '#E0F2FE';
+    ctx.beginPath();
+    ctx.moveTo(0, waterY - 12);
+    for (let x = 0; x <= w; x += 32) {
+      ctx.lineTo(x, waterY - 12 + Math.sin(x * 0.02 + now * 0.0022) * 5);
+    }
+    ctx.lineTo(w, h);
+    ctx.lineTo(0, h);
+    ctx.closePath();
+    ctx.fill();
+
+    // Mid ocean swell behind ark
     ctx.fillStyle = '#BAE6FD';
     ctx.beginPath();
     ctx.moveTo(0, waterY);
@@ -272,49 +338,147 @@ export function createNoahsArkController() {
     ctx.closePath();
     ctx.fill();
 
-    // Rocking Ark
+    // Soft water reflection shadow under ark
+    drawStudioShadow(ctx, cx, waterY + 24, deckHalfW * 0.82, 22, 0.16);
+
+    // 2.5D Rocking Wooden Ark
     ctx.save();
-    ctx.translate(cx, waterY - 8);
+    ctx.translate(cx, waterY - 10);
     ctx.rotate(visualTilt);
 
-    const hullGrad = ctx.createLinearGradient(0, -34, 0, 44);
-    hullGrad.addColorStop(0, '#D98A4E');
-    hullGrad.addColorStop(1, '#9A5122');
+    // Back 3D ark cabin tucked behind deck center (adds unmistakable 2.5D depth!)
+    const cabW = Math.min(116, deckHalfW * 0.56);
+    ctx.save();
+    // Cabin shaded side wall
+    ctx.fillStyle = '#D9B99B';
+    ctx.strokeStyle = '#9A6B41';
+    ctx.lineWidth = 1.6;
     ctx.beginPath();
-    ctx.moveTo(-deckHalfW - 18, -32);
-    ctx.lineTo(deckHalfW + 18, -32);
-    ctx.quadraticCurveTo(deckHalfW - 12, 42, 0, 46);
-    ctx.quadraticCurveTo(-deckHalfW + 12, 42, -deckHalfW - 18, -32);
+    ctx.roundRect(-cabW * 0.5 + 10, -86, cabW, 34, 4);
+    ctx.fill();
+    ctx.stroke();
+    // Cabin sunlit front wall
+    ctx.fillStyle = '#FFF3E4';
+    ctx.beginPath();
+    ctx.roundRect(-cabW * 0.5, -82, cabW - 10, 32, 4);
+    ctx.fill();
+    ctx.stroke();
+    // Pitched 3D terracotta roof
+    ctx.fillStyle = '#C2410C';
+    ctx.beginPath();
+    ctx.moveTo(-cabW * 0.58, -80);
+    ctx.lineTo(0, -104);
+    ctx.lineTo(cabW * 0.62, -84);
+    ctx.lineTo(cabW * 0.52, -78);
+    ctx.lineTo(0, -96);
+    ctx.lineTo(-cabW * 0.58, -80);
+    ctx.closePath();
+    ctx.fill();
+    const roofGrad = ctx.createLinearGradient(0, -104, 0, -76);
+    roofGrad.addColorStop(0, '#FB923C');
+    roofGrad.addColorStop(1, '#EA580C');
+    ctx.fillStyle = roofGrad;
+    ctx.beginPath();
+    ctx.moveTo(-cabW * 0.58, -78);
+    ctx.lineTo(-4, -102);
+    ctx.lineTo(cabW * 0.5, -78);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = '#FFFFFF';
+    ctx.lineWidth = 1.8;
+    ctx.stroke();
+    // Porthole window
+    ctx.fillStyle = '#38BDF8';
+    ctx.strokeStyle = '#B45309';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(-6, -66, 7, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+
+    // 2.5D Oblique Wooden Top Deck Surface (visible receding depth plane!)
+    const deckGrad = ctx.createLinearGradient(0, -58, 0, -32);
+    deckGrad.addColorStop(0, '#E8BA84');
+    deckGrad.addColorStop(1, '#FCE3C0');
+    ctx.beginPath();
+    ctx.ellipse(0, -40, deckHalfW + 14, 17, 0, 0, Math.PI * 2);
+    ctx.fillStyle = deckGrad;
+    ctx.fill();
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = '#B46B34';
+    ctx.stroke();
+
+    // Recessed deck plank seams
+    ctx.strokeStyle = 'rgba(138, 76, 30, 0.22)';
+    ctx.lineWidth = 1.2;
+    for (let px = -0.75; px <= 0.75; px += 0.25) {
+      ctx.beginPath();
+      ctx.moveTo(px * deckHalfW - 4, -52);
+      ctx.lineTo(px * deckHalfW + 4, -28);
+      ctx.stroke();
+    }
+
+    // 3D Curved Planked Wooden Hull Front Wall
+    const hullGrad = ctx.createLinearGradient(-deckHalfW, -32, deckHalfW, 48);
+    hullGrad.addColorStop(0, '#E59B5E');
+    hullGrad.addColorStop(0.45, '#C97538');
+    hullGrad.addColorStop(1, '#8A441A');
+    ctx.beginPath();
+    ctx.moveTo(-deckHalfW - 14, -38);
+    ctx.quadraticCurveTo(0, -22, deckHalfW + 14, -38);
+    ctx.quadraticCurveTo(deckHalfW - 10, 44, 0, 50);
+    ctx.quadraticCurveTo(-deckHalfW + 10, 44, -deckHalfW - 14, -38);
     ctx.closePath();
     ctx.fillStyle = hullGrad;
     ctx.fill();
-    ctx.lineWidth = 3;
+    ctx.lineWidth = 2.8;
     ctx.strokeStyle = '#FFFFFF';
     ctx.stroke();
 
-    ctx.fillStyle = '#F6C999';
-    ctx.beginPath();
-    ctx.roundRect(-deckHalfW - 10, -40, (deckHalfW + 10) * 2, 12, 6);
-    ctx.fill();
+    // Lapstrake wooden hull ribs / plank lines
+    ctx.strokeStyle = 'rgba(255, 240, 220, 0.26)';
+    ctx.lineWidth = 1.5;
+    [ -10, 12, 30 ].forEach((ry) => {
+      const span = deckHalfW * (1 - (ry + 30) * 0.0065);
+      ctx.beginPath();
+      ctx.moveTo(-span, ry);
+      ctx.quadraticCurveTo(0, ry + 12, span, ry);
+      ctx.stroke();
+    });
 
-    ctx.fillStyle = '#FFFFFF';
+    // Front gunwale rim bevel highlight
+    ctx.strokeStyle = '#FDE5C6';
+    ctx.lineWidth = 3.5;
     ctx.beginPath();
-    ctx.arc(0, 6, 6, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.moveTo(-deckHalfW - 11, -36);
+    ctx.quadraticCurveTo(0, -21, deckHalfW + 11, -36);
+    ctx.stroke();
 
+    // Brass center pivot emblem
+    ctx.fillStyle = '#FDE68A';
+    ctx.strokeStyle = '#92400E';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.arc(0, 8, 6.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Placed 2.5D wooden animals sorted by stackY (lower first, upper on top)
     if (!state.spilled) {
-      for (const a of state.placed) {
-        drawAnimalSprite(ctx, a, a.x * deckHalfW, -40 - a.size * 0.75 - a.stackY * 34);
+      const sorted = [...state.placed].sort((a, b) => a.stackY - b.stackY);
+      for (const a of sorted) {
+        drawAnimalFigurine25D(ctx, a, a.x * deckHalfW, -42 - a.size * 0.72 - a.stackY * 34);
       }
 
       if (interactive && hoverNormX !== null && activeCard) {
         const px = hoverNormX * deckHalfW;
-        drawAnimalSprite(ctx, activeCard, px, -84, 0.65);
+        drawAnimalFigurine25D(ctx, activeCard, px, -88, 0.68, false);
         ctx.strokeStyle = '#EC4899';
         ctx.setLineDash([5, 5]);
         ctx.lineWidth = 2;
         ctx.beginPath();
-        ctx.moveTo(px, -62);
+        ctx.moveTo(px, -64);
         ctx.lineTo(px, -40);
         ctx.stroke();
         ctx.setLineDash([]);
@@ -323,12 +487,12 @@ export function createNoahsArkController() {
 
     ctx.restore();
 
-    // Spilled falling animals
+    // Falling 2.5D animals
     for (const sp of spilledParticles) {
       ctx.save();
       ctx.translate(sp.px, sp.py);
       ctx.rotate(sp.rot);
-      drawAnimalSprite(ctx, sp, 0, 0);
+      drawAnimalFigurine25D(ctx, sp, 0, 0, 1, false);
       ctx.restore();
     }
 
@@ -343,8 +507,8 @@ export function createNoahsArkController() {
       ctx.restore();
     }
 
-    // Foreground translucent wave
-    ctx.fillStyle = 'rgba(56, 189, 248, 0.35)';
+    // Foreground translucent ocean swell with crisp white crest
+    ctx.fillStyle = 'rgba(56, 189, 248, 0.36)';
     ctx.beginPath();
     ctx.moveTo(0, waterY + 14);
     for (let x = 0; x <= w; x += 24) {
@@ -358,7 +522,7 @@ export function createNoahsArkController() {
 
   function pointerToNormX(pos) {
     const cx = host.width / 2;
-    const deckHalfW = Math.min(205, host.width * 0.35);
+    const deckHalfW = Math.min(208, host.width * 0.36);
     return Math.max(-0.9, Math.min(0.9, (pos.x - cx) / deckHalfW));
   }
 
@@ -374,7 +538,7 @@ export function createNoahsArkController() {
     getTurnHint: () =>
       ruleMode === 'advanced'
         ? '【進階手牌制】點擊甲板出牌；若動物落海將收回手牌，最先清空手牌者勝！'
-        : '觀察上方本回合動物重量，點擊船板左／中／右位置平衡放置',
+        : '觀察上方本回合動物重量，點擊立體木舟左／中／右甲板平衡放置',
     getRules: () => [
       '方舟依真實力矩與浮力剛度搖晃，動物越重、越外側或疊越高，傾斜力矩越大。',
       ruleMode === 'advanced'
